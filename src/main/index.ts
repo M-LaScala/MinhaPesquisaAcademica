@@ -1,0 +1,72 @@
+import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { join } from 'node:path'
+import { openDb } from './db'
+import { repo } from './repo'
+import { autoBackupIfDue, backupNow, dataInfo, ensureDirs, paths, restoreBackup } from './backup'
+import { API_METHODS, type ApiMethod } from '@shared/types'
+
+// Permite rodar com uma pasta de dados separada (testes automatizados).
+if (process.env.MP_USER_DATA) app.setPath('userData', process.env.MP_USER_DATA)
+
+app.setName('Minha Pesquisa')
+
+let mainWindow: BrowserWindow | null = null
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1024,
+    minHeight: 640,
+    show: false,
+    title: 'Minha Pesquisa',
+    backgroundColor: '#f7f6f3',
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true
+    }
+  })
+  mainWindow.on('ready-to-show', () => mainWindow?.show())
+  // Links externos abrem no navegador do sistema.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  if (process.env.ELECTRON_RENDERER_URL) mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
+  else mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+}
+
+const handlers: Record<ApiMethod, (...args: never[]) => unknown> = {
+  ...(repo as unknown as Record<ApiMethod, (...args: never[]) => unknown>),
+  dataInfo: () => dataInfo(),
+  backupNow: () => backupNow(mainWindow),
+  restoreBackup: () => restoreBackup(mainWindow)
+}
+
+ipcMain.handle('api', async (_e, method: ApiMethod, args: unknown[]) => {
+  if (!API_METHODS.includes(method)) throw new Error(`Método desconhecido: ${method}`)
+  const fn = handlers[method] as (...a: unknown[]) => unknown
+  return await fn(...args)
+})
+
+app.whenReady().then(() => {
+  ensureDirs()
+  openDb(paths.dbFile)
+  if (repo.listProjects().length === 0) {
+    repo.createProject('Exemplo — IA e equilíbrio de poder (dados fictícios)', true)
+  }
+  try {
+    autoBackupIfDue()
+  } catch (err) {
+    console.error('Falha no backup automático', err)
+  }
+  createWindow()
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})

@@ -1,0 +1,769 @@
+// Regras de dados. Princípios: IDs estáveis, exclusão lógica (lixeira), nada é apagado sem aviso.
+import { randomUUID } from 'node:crypto'
+import { all, get, run, tx } from './db'
+import {
+  DEFAULT_CATEGORIES,
+  DEFAULT_OBJECTIVES,
+  DEFAULT_PALETTE,
+  DEFAULT_SOURCE_FIELDS
+} from './template'
+import type {
+  ApiSpec,
+  Category,
+  CategoryPatch,
+  Color,
+  Excerpt,
+  ExcerptPatch,
+  FieldDef,
+  FieldPatch,
+  FieldType,
+  FieldValue,
+  NewExcerptInput,
+  OptionItem,
+  Project,
+  ProjectData,
+  Source,
+  TrashItem,
+  TrashKind,
+  ViewSettings
+} from '@shared/types'
+
+const now = (): string => new Date().toISOString()
+const uid = (): string => randomUUID()
+
+const DEFAULT_VIEW: ViewSettings = { hiddenSubfields: [], colWidths: {} }
+
+interface ProjectRow {
+  id: string
+  name: string
+  view_json: string
+  created_at: string
+  updated_at: string
+}
+
+function toProject(r: ProjectRow): Project {
+  let view = DEFAULT_VIEW
+  try {
+    view = { ...DEFAULT_VIEW, ...JSON.parse(r.view_json) }
+  } catch {
+    /* mantém padrão */
+  }
+  return { id: r.id, name: r.name, created_at: r.created_at, updated_at: r.updated_at, view }
+}
+
+function touchProject(projectId: string): void {
+  run('UPDATE projects SET updated_at = ? WHERE id = ?', now(), projectId)
+}
+
+function projectOfSource(sourceId: string): string {
+  const r = get<{ project_id: string }>('SELECT project_id FROM sources WHERE id = ?', sourceId)
+  if (!r) throw new Error('Fonte não encontrada')
+  return r.project_id
+}
+
+function projectOfExcerpt(excerptId: string): string {
+  const r = get<{ project_id: string }>(
+    'SELECT s.project_id FROM excerpts e JOIN sources s ON s.id = e.source_id WHERE e.id = ?',
+    excerptId
+  )
+  if (!r) throw new Error('Trecho não encontrado')
+  return r.project_id
+}
+
+function nextPosition(table: string, where: string, ...params: string[]): number {
+  const r = get<{ p: number | null }>(`SELECT MAX(position) AS p FROM ${table} WHERE ${where}`, ...params)
+  return (r?.p ?? -1) + 1
+}
+
+/** Troca a posição de um item com o vizinho visível (mesmo grupo). */
+function swapPosition(table: string, id: string, direction: -1 | 1, groupWhere: string, groupParams: string[]): void {
+  tx(() => {
+    const items = all<{ id: string; position: number }>(
+      `SELECT id, position FROM ${table} WHERE ${groupWhere} AND deleted_at IS NULL ORDER BY position`,
+      ...groupParams
+    )
+    const i = items.findIndex((x) => x.id === id)
+    const j = i + direction
+    if (i < 0 || j < 0 || j >= items.length) return
+    // Renumera tudo para evitar posições repetidas.
+    const ordered = items.map((x) => x.id)
+    ;[ordered[i], ordered[j]] = [ordered[j], ordered[i]]
+    ordered.forEach((itemId, idx) => run(`UPDATE ${table} SET position = ? WHERE id = ?`, idx, itemId))
+  })
+}
+
+// ---------------------------------------------------------------- Projetos
+
+function seedProjectConfig(projectId: string): void {
+  const colorIds = new Map<string, string>()
+  DEFAULT_PALETTE.forEach((c, i) => {
+    const id = uid()
+    colorIds.set(c.name, id)
+    run('INSERT INTO colors (id, project_id, name, hex, position) VALUES (?, ?, ?, ?, ?)', id, projectId, c.name, c.hex, i)
+  })
+  DEFAULT_CATEGORIES.forEach((c, i) => {
+    run(
+      'INSERT INTO categories (id, project_id, name, color_id, position) VALUES (?, ?, ?, ?, ?)',
+      uid(),
+      projectId,
+      c.name,
+      colorIds.get(c.color) ?? null,
+      i
+    )
+  })
+  DEFAULT_SOURCE_FIELDS.forEach((f, i) => {
+    const fieldId = uid()
+    run(
+      'INSERT INTO field_defs (id, project_id, level, name, type, role, position, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      fieldId,
+      projectId,
+      'source',
+      f.name,
+      f.type,
+      f.role ?? null,
+      i,
+      f.hidden ?? false
+    )
+    f.options?.forEach((name, j) => {
+      run(
+        'INSERT INTO options (id, project_id, list_key, name, position) VALUES (?, ?, ?, ?, ?)',
+        uid(),
+        projectId,
+        fieldId,
+        name,
+        j
+      )
+    })
+  })
+  DEFAULT_OBJECTIVES.forEach((name, i) => {
+    run(
+      'INSERT INTO options (id, project_id, list_key, name, position) VALUES (?, ?, ?, ?, ?)',
+      uid(),
+      projectId,
+      'objectives',
+      name,
+      i
+    )
+  })
+}
+
+export const repo: Omit<ApiSpec, 'dataInfo' | 'backupNow' | 'restoreBackup'> = {
+  listProjects(): Project[] {
+    return all<ProjectRow>('SELECT * FROM projects WHERE deleted_at IS NULL ORDER BY updated_at DESC').map(toProject)
+  },
+
+  createProject(name: string, withSample: boolean): Project {
+    return tx(() => {
+      const id = uid()
+      const t = now()
+      run(
+        'INSERT INTO projects (id, name, view_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+        id,
+        name.trim() || 'Novo projeto',
+        JSON.stringify(DEFAULT_VIEW),
+        t,
+        t
+      )
+      seedProjectConfig(id)
+      if (withSample) loadSampleData(id)
+      return toProject(get<ProjectRow>('SELECT * FROM projects WHERE id = ?', id)!)
+    })
+  },
+
+  renameProject(id: string, name: string): void {
+    run('UPDATE projects SET name = ?, updated_at = ? WHERE id = ?', name.trim() || 'Sem nome', now(), id)
+  },
+
+  deleteProject(id: string): void {
+    run('UPDATE projects SET deleted_at = ? WHERE id = ?', now(), id)
+  },
+
+  getProjectData(projectId: string): ProjectData {
+    const p = get<ProjectRow>('SELECT * FROM projects WHERE id = ? AND deleted_at IS NULL', projectId)
+    if (!p) throw new Error('Projeto não encontrado')
+
+    const colors = all<Color>('SELECT id, name, hex, position FROM colors WHERE project_id = ? ORDER BY position', projectId)
+    const categories = all<Omit<Category, 'hidden' | 'collapsed'> & { hidden: number; collapsed: number }>(
+      'SELECT id, name, color_id, position, hidden, collapsed FROM categories WHERE project_id = ? AND deleted_at IS NULL ORDER BY position',
+      projectId
+    ).map((c) => ({ ...c, hidden: !!c.hidden, collapsed: !!c.collapsed }))
+    const fields = all<Omit<FieldDef, 'hidden'> & { hidden: number }>(
+      'SELECT id, level, name, type, role, position, hidden FROM field_defs WHERE project_id = ? AND deleted_at IS NULL ORDER BY level, position',
+      projectId
+    ).map((f) => ({ ...f, hidden: !!f.hidden }))
+    const options = all<OptionItem>(
+      'SELECT id, list_key, name, position FROM options WHERE project_id = ? AND deleted_at IS NULL ORDER BY list_key, position',
+      projectId
+    )
+
+    const sourceRows = all<{ id: string; created_at: string }>(
+      'SELECT id, created_at FROM sources WHERE project_id = ? AND deleted_at IS NULL ORDER BY created_at',
+      projectId
+    )
+    const sourceMap = new Map<string, Source>()
+    for (const s of sourceRows) sourceMap.set(s.id, { id: s.id, created_at: s.created_at, values: {} })
+    for (const v of all<{ source_id: string; field_id: string; value_json: string }>(
+      `SELECT sv.source_id, sv.field_id, sv.value_json FROM source_values sv
+       JOIN sources s ON s.id = sv.source_id WHERE s.project_id = ? AND s.deleted_at IS NULL`,
+      projectId
+    )) {
+      const src = sourceMap.get(v.source_id)
+      if (src) src.values[v.field_id] = JSON.parse(v.value_json) as FieldValue
+    }
+
+    type ExRow = Omit<Excerpt, 'is_manual' | 'category_ids' | 'primary_category_id' | 'values'> & { is_manual: number }
+    const exRows = all<ExRow>(
+      `SELECT e.id, e.source_id, e.page_start, e.page_end, e.printed_page, e.sort_key, e.text_extracted,
+              e.text_corrected, e.is_manual, e.comment, e.synthesis, e.cross_note, e.objective_id, e.created_at
+       FROM excerpts e JOIN sources s ON s.id = e.source_id
+       WHERE s.project_id = ? AND s.deleted_at IS NULL AND e.deleted_at IS NULL
+       ORDER BY e.sort_key, e.created_at`,
+      projectId
+    )
+    const exMap = new Map<string, Excerpt>()
+    for (const e of exRows) {
+      exMap.set(e.id, { ...e, is_manual: !!e.is_manual, category_ids: [], primary_category_id: null, values: {} })
+    }
+    for (const ec of all<{ excerpt_id: string; category_id: string; is_primary: number }>(
+      `SELECT ec.excerpt_id, ec.category_id, ec.is_primary FROM excerpt_categories ec
+       JOIN categories c ON c.id = ec.category_id
+       WHERE c.project_id = ? AND c.deleted_at IS NULL ORDER BY ec.is_primary DESC`,
+      projectId
+    )) {
+      const ex = exMap.get(ec.excerpt_id)
+      if (!ex) continue
+      ex.category_ids.push(ec.category_id)
+      if (ec.is_primary) ex.primary_category_id = ec.category_id
+    }
+    for (const v of all<{ excerpt_id: string; field_id: string; value_json: string }>(
+      `SELECT ev.excerpt_id, ev.field_id, ev.value_json FROM excerpt_values ev
+       JOIN excerpts e ON e.id = ev.excerpt_id JOIN sources s ON s.id = e.source_id
+       WHERE s.project_id = ?`,
+      projectId
+    )) {
+      const ex = exMap.get(v.excerpt_id)
+      if (ex) ex.values[v.field_id] = JSON.parse(v.value_json) as FieldValue
+    }
+
+    return {
+      project: toProject(p),
+      colors,
+      categories,
+      fields,
+      options,
+      sources: [...sourceMap.values()],
+      excerpts: [...exMap.values()]
+    }
+  },
+
+  updateView(projectId: string, view: ViewSettings): void {
+    run('UPDATE projects SET view_json = ? WHERE id = ?', JSON.stringify(view), projectId)
+  },
+
+  // -------------------------------------------------------------- Fontes
+
+  createSource(projectId: string): Source {
+    const id = uid()
+    const t = now()
+    run('INSERT INTO sources (id, project_id, created_at, updated_at) VALUES (?, ?, ?, ?)', id, projectId, t, t)
+    touchProject(projectId)
+    return { id, created_at: t, values: {} }
+  },
+
+  setSourceValue(sourceId: string, fieldId: string, value: FieldValue): void {
+    tx(() => {
+      const t = now()
+      if (value === null || value === '' || (Array.isArray(value) && value.length === 0)) {
+        run('DELETE FROM source_values WHERE source_id = ? AND field_id = ?', sourceId, fieldId)
+      } else {
+        run(
+          `INSERT INTO source_values (source_id, field_id, value_json, origin, updated_at) VALUES (?, ?, ?, 'manual', ?)
+           ON CONFLICT(source_id, field_id) DO UPDATE SET value_json = excluded.value_json, origin = 'manual', updated_at = excluded.updated_at`,
+          sourceId,
+          fieldId,
+          JSON.stringify(value),
+          t
+        )
+      }
+      run('UPDATE sources SET updated_at = ? WHERE id = ?', t, sourceId)
+      touchProject(projectOfSource(sourceId))
+    })
+  },
+
+  deleteSource(id: string): void {
+    run('UPDATE sources SET deleted_at = ? WHERE id = ?', now(), id)
+  },
+
+  countSourceExcerpts(id: string): number {
+    return get<{ n: number }>('SELECT COUNT(*) AS n FROM excerpts WHERE source_id = ? AND deleted_at IS NULL', id)?.n ?? 0
+  },
+
+  // -------------------------------------------------------------- Trechos
+
+  createExcerpt(input: NewExcerptInput): Excerpt {
+    return tx(() => {
+      const id = uid()
+      const t = now()
+      // Ordem do artigo: página e posição. Trecho manual entra no fim da página informada.
+      const page = input.page_start ?? 0
+      const last = get<{ k: number | null }>(
+        'SELECT MAX(sort_key) AS k FROM excerpts WHERE source_id = ? AND sort_key >= ? AND sort_key < ?',
+        input.source_id,
+        page * 1_000_000,
+        (page + 1) * 1_000_000
+      )
+      const sortKey = last?.k != null ? last.k + 1 : page * 1_000_000
+      run(
+        `INSERT INTO excerpts (id, source_id, page_start, page_end, printed_page, sort_key, text_extracted, is_manual, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        input.source_id,
+        input.page_start,
+        input.page_start,
+        input.printed_page,
+        sortKey,
+        input.text,
+        input.is_manual,
+        t,
+        t
+      )
+      input.category_ids.forEach((cid, i) => {
+        run('INSERT INTO excerpt_categories (excerpt_id, category_id, is_primary) VALUES (?, ?, ?)', id, cid, i === 0)
+      })
+      touchProject(projectOfSource(input.source_id))
+      return {
+        id,
+        source_id: input.source_id,
+        page_start: input.page_start,
+        page_end: input.page_start,
+        printed_page: input.printed_page,
+        sort_key: sortKey,
+        text_extracted: input.text,
+        text_corrected: null,
+        is_manual: input.is_manual,
+        comment: '',
+        synthesis: '',
+        cross_note: '',
+        objective_id: null,
+        category_ids: [...input.category_ids],
+        primary_category_id: input.category_ids[0] ?? null,
+        values: {},
+        created_at: t
+      }
+    })
+  },
+
+  updateExcerpt(id: string, patch: ExcerptPatch): void {
+    const allowed: (keyof ExcerptPatch)[] = [
+      'comment',
+      'synthesis',
+      'cross_note',
+      'objective_id',
+      'text_corrected',
+      'page_start',
+      'page_end',
+      'printed_page'
+    ]
+    const keys = (Object.keys(patch) as (keyof ExcerptPatch)[]).filter((k) => allowed.includes(k))
+    if (keys.length === 0) return
+    tx(() => {
+      const sets = keys.map((k) => `${k} = ?`).join(', ')
+      run(`UPDATE excerpts SET ${sets}, updated_at = ? WHERE id = ?`, ...keys.map((k) => patch[k] ?? null), now(), id)
+      touchProject(projectOfExcerpt(id))
+    })
+  },
+
+  setExcerptCategories(id: string, categoryIds: string[]): void {
+    if (categoryIds.length === 0) throw new Error('O trecho precisa de pelo menos uma categoria')
+    tx(() => {
+      run('DELETE FROM excerpt_categories WHERE excerpt_id = ?', id)
+      categoryIds.forEach((cid, i) =>
+        run('INSERT INTO excerpt_categories (excerpt_id, category_id, is_primary) VALUES (?, ?, ?)', id, cid, i === 0)
+      )
+      run('UPDATE excerpts SET updated_at = ? WHERE id = ?', now(), id)
+      touchProject(projectOfExcerpt(id))
+    })
+  },
+
+  setExcerptValue(excerptId: string, fieldId: string, value: FieldValue): void {
+    tx(() => {
+      if (value === null || value === '') {
+        run('DELETE FROM excerpt_values WHERE excerpt_id = ? AND field_id = ?', excerptId, fieldId)
+      } else {
+        run(
+          `INSERT INTO excerpt_values (excerpt_id, field_id, value_json, updated_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT(excerpt_id, field_id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+          excerptId,
+          fieldId,
+          JSON.stringify(value),
+          now()
+        )
+      }
+      touchProject(projectOfExcerpt(excerptId))
+    })
+  },
+
+  deleteExcerpt(id: string): void {
+    run('UPDATE excerpts SET deleted_at = ? WHERE id = ?', now(), id)
+  },
+
+  // -------------------------------------------------------------- Categorias
+
+  createCategory(projectId: string, name: string, colorId: string | null): Category {
+    const id = uid()
+    const position = nextPosition('categories', 'project_id = ?', projectId)
+    run(
+      'INSERT INTO categories (id, project_id, name, color_id, position) VALUES (?, ?, ?, ?, ?)',
+      id,
+      projectId,
+      name.trim() || 'Nova categoria',
+      colorId,
+      position
+    )
+    return { id, name, color_id: colorId, position, hidden: false, collapsed: false }
+  },
+
+  updateCategory(id: string, patch: CategoryPatch): void {
+    const keys = (Object.keys(patch) as (keyof CategoryPatch)[]).filter((k) =>
+      ['name', 'color_id', 'hidden', 'collapsed'].includes(k)
+    )
+    if (keys.length === 0) return
+    run(`UPDATE categories SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => patch[k]), id)
+  },
+
+  moveCategory(id: string, direction: -1 | 1): void {
+    const r = get<{ project_id: string }>('SELECT project_id FROM categories WHERE id = ?', id)
+    if (r) swapPosition('categories', id, direction, 'project_id = ?', [r.project_id])
+  },
+
+  countCategoryExcerpts(id: string): number {
+    return (
+      get<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM excerpt_categories ec JOIN excerpts e ON e.id = ec.excerpt_id
+         WHERE ec.category_id = ? AND e.deleted_at IS NULL`,
+        id
+      )?.n ?? 0
+    )
+  },
+
+  /** Exclui (para a lixeira). Com `migrateTo`, os trechos passam para a outra categoria antes. */
+  deleteCategory(id: string, migrateTo: string | null): void {
+    tx(() => {
+      if (migrateTo) {
+        const links = all<{ excerpt_id: string; is_primary: number }>(
+          'SELECT excerpt_id, is_primary FROM excerpt_categories WHERE category_id = ?',
+          id
+        )
+        for (const l of links) {
+          const already = get('SELECT 1 FROM excerpt_categories WHERE excerpt_id = ? AND category_id = ?', l.excerpt_id, migrateTo)
+          if (already) {
+            if (l.is_primary)
+              run('UPDATE excerpt_categories SET is_primary = 1 WHERE excerpt_id = ? AND category_id = ?', l.excerpt_id, migrateTo)
+          } else {
+            run(
+              'INSERT INTO excerpt_categories (excerpt_id, category_id, is_primary) VALUES (?, ?, ?)',
+              l.excerpt_id,
+              migrateTo,
+              l.is_primary
+            )
+          }
+        }
+        run('DELETE FROM excerpt_categories WHERE category_id = ?', id)
+      }
+      run('UPDATE categories SET deleted_at = ? WHERE id = ?', now(), id)
+    })
+  },
+
+  // -------------------------------------------------------------- Campos
+
+  createField(projectId: string, level: 'source' | 'excerpt', name: string, type: FieldType): FieldDef {
+    const id = uid()
+    const position = nextPosition('field_defs', 'project_id = ? AND level = ?', projectId, level)
+    run(
+      'INSERT INTO field_defs (id, project_id, level, name, type, position) VALUES (?, ?, ?, ?, ?, ?)',
+      id,
+      projectId,
+      level,
+      name.trim() || 'Novo campo',
+      type,
+      position
+    )
+    return { id, level, name, type, role: null, position, hidden: false }
+  },
+
+  updateField(id: string, patch: FieldPatch): void {
+    const keys = (Object.keys(patch) as (keyof FieldPatch)[]).filter((k) => ['name', 'type', 'hidden'].includes(k))
+    if (keys.length === 0) return
+    run(`UPDATE field_defs SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => patch[k]), id)
+  },
+
+  moveField(id: string, direction: -1 | 1): void {
+    const r = get<{ project_id: string; level: string }>('SELECT project_id, level FROM field_defs WHERE id = ?', id)
+    if (r) swapPosition('field_defs', id, direction, 'project_id = ? AND level = ?', [r.project_id, r.level])
+  },
+
+  countFieldValues(id: string): number {
+    const a = get<{ n: number }>('SELECT COUNT(*) AS n FROM source_values WHERE field_id = ?', id)?.n ?? 0
+    const b = get<{ n: number }>('SELECT COUNT(*) AS n FROM excerpt_values WHERE field_id = ?', id)?.n ?? 0
+    return a + b
+  },
+
+  deleteField(id: string): void {
+    run('UPDATE field_defs SET deleted_at = ? WHERE id = ?', now(), id)
+  },
+
+  // -------------------------------------------------------------- Opções de menus
+
+  createOption(projectId: string, listKey: string, name: string): OptionItem {
+    const id = uid()
+    const position = nextPosition('options', 'project_id = ? AND list_key = ?', projectId, listKey)
+    run(
+      'INSERT INTO options (id, project_id, list_key, name, position) VALUES (?, ?, ?, ?, ?)',
+      id,
+      projectId,
+      listKey,
+      name.trim() || 'Nova opção',
+      position
+    )
+    return { id, list_key: listKey, name, position }
+  },
+
+  renameOption(id: string, name: string): void {
+    run('UPDATE options SET name = ? WHERE id = ?', name.trim() || 'Sem nome', id)
+  },
+
+  moveOption(id: string, direction: -1 | 1): void {
+    const r = get<{ project_id: string; list_key: string }>('SELECT project_id, list_key FROM options WHERE id = ?', id)
+    if (r) swapPosition('options', id, direction, 'project_id = ? AND list_key = ?', [r.project_id, r.list_key])
+  },
+
+  countOptionUses(id: string): number {
+    const asValue = get<{ n: number }>('SELECT COUNT(*) AS n FROM source_values WHERE value_json = ?', JSON.stringify(id))?.n ?? 0
+    const asObjective =
+      get<{ n: number }>('SELECT COUNT(*) AS n FROM excerpts WHERE objective_id = ? AND deleted_at IS NULL', id)?.n ?? 0
+    return asValue + asObjective
+  },
+
+  /** A opção vai para a lixeira; os registros continuam apontando para ela e voltam a exibi-la se for restaurada. */
+  deleteOption(id: string): void {
+    run('UPDATE options SET deleted_at = ? WHERE id = ?', now(), id)
+  },
+
+  // -------------------------------------------------------------- Cores
+
+  createColor(projectId: string, name: string, hex: string): Color {
+    const id = uid()
+    const position = nextPosition('colors', 'project_id = ?', projectId)
+    run('INSERT INTO colors (id, project_id, name, hex, position) VALUES (?, ?, ?, ?, ?)', id, projectId, name, hex, position)
+    return { id, name, hex, position }
+  },
+
+  updateColor(id: string, name: string, hex: string): void {
+    run('UPDATE colors SET name = ?, hex = ? WHERE id = ?', name, hex, id)
+  },
+
+  // -------------------------------------------------------------- Lixeira
+
+  listTrash(projectId: string | null): TrashItem[] {
+    const items: TrashItem[] = []
+    for (const p of all<{ id: string; name: string; deleted_at: string }>(
+      'SELECT id, name, deleted_at FROM projects WHERE deleted_at IS NOT NULL'
+    )) {
+      items.push({ kind: 'project', id: p.id, label: p.name, detail: 'Projeto inteiro', deleted_at: p.deleted_at })
+    }
+    if (projectId) {
+      const titleField = get<{ id: string }>(
+        "SELECT id FROM field_defs WHERE project_id = ? AND role = 'title' AND deleted_at IS NULL",
+        projectId
+      )?.id
+      const titleOf = (sourceId: string): string => {
+        if (!titleField) return 'Fonte'
+        const v = get<{ value_json: string }>(
+          'SELECT value_json FROM source_values WHERE source_id = ? AND field_id = ?',
+          sourceId,
+          titleField
+        )
+        return v ? String(JSON.parse(v.value_json)) : 'Fonte sem título'
+      }
+      for (const s of all<{ id: string; deleted_at: string; n: number }>(
+        `SELECT s.id, s.deleted_at, (SELECT COUNT(*) FROM excerpts e WHERE e.source_id = s.id AND e.deleted_at IS NULL) AS n
+         FROM sources s WHERE s.project_id = ? AND s.deleted_at IS NOT NULL`,
+        projectId
+      )) {
+        items.push({ kind: 'source', id: s.id, label: titleOf(s.id), detail: `Fonte com ${s.n} trecho(s)`, deleted_at: s.deleted_at })
+      }
+      for (const e of all<{ id: string; source_id: string; text: string; deleted_at: string; sdel: string | null }>(
+        `SELECT e.id, e.source_id, COALESCE(e.text_corrected, e.text_extracted) AS text, e.deleted_at, s.deleted_at AS sdel
+         FROM excerpts e JOIN sources s ON s.id = e.source_id WHERE s.project_id = ? AND e.deleted_at IS NOT NULL`,
+        projectId
+      )) {
+        items.push({
+          kind: 'excerpt',
+          id: e.id,
+          label: e.text.length > 90 ? e.text.slice(0, 90) + '…' : e.text,
+          detail: `Trecho de “${titleOf(e.source_id)}”`,
+          deleted_at: e.deleted_at
+        })
+      }
+      for (const c of all<{ id: string; name: string; deleted_at: string }>(
+        'SELECT id, name, deleted_at FROM categories WHERE project_id = ? AND deleted_at IS NOT NULL',
+        projectId
+      )) {
+        items.push({ kind: 'category', id: c.id, label: c.name, detail: 'Categoria', deleted_at: c.deleted_at })
+      }
+      for (const f of all<{ id: string; name: string; level: string; deleted_at: string }>(
+        'SELECT id, name, level, deleted_at FROM field_defs WHERE project_id = ? AND deleted_at IS NOT NULL',
+        projectId
+      )) {
+        items.push({
+          kind: 'field',
+          id: f.id,
+          label: f.name,
+          detail: f.level === 'source' ? 'Campo da fonte' : 'Campo do trecho',
+          deleted_at: f.deleted_at
+        })
+      }
+      for (const o of all<{ id: string; name: string; deleted_at: string }>(
+        'SELECT id, name, deleted_at FROM options WHERE project_id = ? AND deleted_at IS NOT NULL',
+        projectId
+      )) {
+        items.push({ kind: 'option', id: o.id, label: o.name, detail: 'Opção de menu', deleted_at: o.deleted_at })
+      }
+    }
+    return items.sort((a, b) => b.deleted_at.localeCompare(a.deleted_at))
+  },
+
+  restore(kind: TrashKind, id: string): void {
+    run(`UPDATE ${TRASH_TABLE[kind]} SET deleted_at = NULL WHERE id = ?`, id)
+  },
+
+  /** Exclusão definitiva (só a partir da lixeira, com confirmação na interface). */
+  purge(kind: TrashKind, id: string): void {
+    tx(() => {
+      const table = TRASH_TABLE[kind]
+      const isDeleted = get(`SELECT 1 FROM ${table} WHERE id = ? AND deleted_at IS NOT NULL`, id)
+      if (!isDeleted) throw new Error('Só é possível excluir definitivamente itens que estão na lixeira')
+      if (kind === 'option') {
+        run('UPDATE excerpts SET objective_id = NULL WHERE objective_id = ?', id)
+        run('DELETE FROM source_values WHERE value_json = ?', JSON.stringify(id))
+      }
+      run(`DELETE FROM ${table} WHERE id = ?`, id)
+    })
+  }
+}
+
+const TRASH_TABLE: Record<TrashKind, string> = {
+  project: 'projects',
+  source: 'sources',
+  excerpt: 'excerpts',
+  category: 'categories',
+  field: 'field_defs',
+  option: 'options'
+}
+
+// ---------------------------------------------------------------- Dados fictícios de exemplo
+
+function loadSampleData(projectId: string): void {
+  const fields = all<{ id: string; role: string | null; name: string }>(
+    'SELECT id, role, name FROM field_defs WHERE project_id = ?',
+    projectId
+  )
+  const byRole = (role: string): string => fields.find((f) => f.role === role)!.id
+  const byName = (name: string): string => fields.find((f) => f.name === name)!.id
+  const optionId = (fieldId: string, name: string): string =>
+    get<{ id: string }>('SELECT id FROM options WHERE list_key = ? AND name = ?', fieldId, name)!.id
+  const cats = all<{ id: string; name: string }>('SELECT id, name FROM categories WHERE project_id = ?', projectId)
+  const cat = (name: string): string => cats.find((c) => c.name === name)!.id
+  const objectives = all<{ id: string }>(
+    "SELECT id FROM options WHERE project_id = ? AND list_key = 'objectives' ORDER BY position",
+    projectId
+  )
+
+  const set = (sourceId: string, fieldId: string, value: FieldValue): void => {
+    run(
+      "INSERT INTO source_values (source_id, field_id, value_json, origin, updated_at) VALUES (?, ?, ?, 'manual', ?)",
+      sourceId,
+      fieldId,
+      JSON.stringify(value),
+      now()
+    )
+  }
+
+  const articles = [
+    {
+      title: 'Inteligência artificial e poder estatal',
+      authors: [{ family: 'Costa', given: 'Ana' }],
+      journal: 'Revista Fictícia de Relações Internacionais',
+      date: { y: 2026, m: 7 },
+      status: 'Fichado',
+      q1: 'Sim',
+      q1text: 'Trata a IA como multiplicador de capacidades estatais.',
+      excerpts: [
+        { cat: 'Teorias', page: 4, text: 'O poder estatal é aqui entendido como a capacidade de um Estado de formular e implementar seus objetivos.', comment: 'Definir conceito', obj: 0 },
+        { cat: 'Evidências', page: 6, text: 'Entre 2020 e 2025, observou-se um crescimento significativo dos investimentos públicos em pesquisa em IA.', comment: 'Comparar países', obj: 1 },
+        { cat: 'Conclusões', page: 9, text: 'A capacidade derivada da IA só se converte em poder efetivo quando acompanhada por instituições robustas.', comment: 'Relacionar ao objetivo', obj: 2 },
+        { cat: 'Teorias', page: 5, text: 'A IA pode ser vista como um multiplicador de capacidades, ao ampliar a eficiência do uso de recursos.', comment: '', obj: null }
+      ]
+    },
+    {
+      title: 'Autonomia tecnológica e competição entre potências',
+      authors: [
+        { family: 'Lima', given: 'Bruno' },
+        { family: 'Souza', given: 'Carla' }
+      ],
+      journal: 'Cadernos Fictícios de Estratégia',
+      date: { y: 2026 },
+      status: 'Lido',
+      q1: 'Não',
+      q1text: '',
+      excerpts: [
+        { cat: 'Argumento central', page: 2, text: 'A autonomia tecnológica tornou-se condição para a autonomia estratégica.', comment: '', obj: null },
+        { cat: 'Evidências', page: 5, text: 'A infraestrutura de dados concentra-se em poucos países.', comment: 'Ver dados de 2024', obj: 1 },
+        { cat: 'China v. USA', page: 7, text: 'A disputa por semicondutores define o ritmo da competição.', comment: '', obj: 3 }
+      ]
+    },
+    {
+      title: 'Governança da IA no Sul Global',
+      authors: [{ family: 'Brasil. Ministério Fictício da Ciência', given: '', org: true }],
+      journal: '',
+      date: { y: 2025, m: 3 },
+      status: 'Ler',
+      q1: null,
+      q1text: '',
+      excerpts: []
+    }
+  ]
+
+  articles.forEach((a, idx) => {
+    const sid = uid()
+    const t = new Date(Date.now() + idx).toISOString()
+    run('INSERT INTO sources (id, project_id, created_at, updated_at) VALUES (?, ?, ?, ?)', sid, projectId, t, t)
+    set(sid, byRole('title'), a.title)
+    set(sid, byRole('authors'), a.authors)
+    if (a.journal) set(sid, byRole('journal'), a.journal)
+    set(sid, byRole('pub_date'), a.date)
+    set(sid, byRole('access_date'), { y: 2026, m: 12, d: 5 })
+    set(sid, byRole('source_type'), optionId(byRole('source_type'), a.journal ? 'Artigo científico on-line' : 'Documento oficial on-line'))
+    set(sid, byRole('read_status'), optionId(byRole('read_status'), a.status))
+    if (a.q1) set(sid, byName('Descreve papel da IA como instrumento de poder?'), a.q1)
+    if (a.q1text) set(sid, byName('Se sim, como?'), a.q1text)
+    a.excerpts.forEach((e, j) => {
+      const eid = uid()
+      run(
+        `INSERT INTO excerpts (id, source_id, page_start, page_end, sort_key, text_extracted, is_manual, comment, objective_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+        eid,
+        sid,
+        e.page,
+        e.page,
+        e.page * 1_000_000 + j,
+        e.text,
+        e.comment,
+        e.obj != null ? objectives[e.obj].id : null,
+        t,
+        t
+      )
+      run('INSERT INTO excerpt_categories (excerpt_id, category_id, is_primary) VALUES (?, ?, 1)', eid, cat(e.cat))
+    })
+  })
+}

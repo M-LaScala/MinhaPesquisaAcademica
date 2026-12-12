@@ -1,0 +1,33 @@
+# Minha Pesquisa
+
+Plataforma pessoal de pesquisa acadêmica (app desktop para macOS, desenvolvido também no Windows).
+Requisitos em `docs/01-conhecimento-requisitos.md`; arquitetura em `docs/02-analise-arquitetura.md`.
+
+## Como rodar
+
+Requer Node.js 22 ou mais recente.
+
+```bash
+npm install          # uma vez
+npm run dev          # abre o app em modo desenvolvimento (recarrega ao salvar)
+npm run build        # compila para a pasta out/
+npm start            # abre a versão compilada
+npm run verificar    # compila, percorre os fluxos principais com dados temporários e salva screenshots em out/screenshots
+npm run dist:mac     # gera o .dmg (precisa ser executado num Mac)
+```
+
+Na primeira abertura é criado o projeto "Exemplo — IA e equilíbrio de poder (dados fictícios)".
+
+## Onde ficam os dados
+
+Pasta de dados do app (`~/Library/Application Support/Minha Pesquisa/dados` no Mac,
+`%APPDATA%\Minha Pesquisa\dados` no Windows): banco `minha-pesquisa.sqlite`, pasta `arquivos/` e
+`backups-automaticos/` (1 por dia, os 10 últimos). Backup manual e restauração em Configurações → Dados e backup.
+
+## Estado
+
+- [x] Etapa 0 — esqueleto, banco com migrações, salvamento com indicador, lixeira, backup/restauração
+- [x] Etapa 1 — projetos, biblioteca, ficha da fonte, campos editáveis, tabela em blocos, categorias com 5 colunas
+- [ ] Etapa 2 — leitor de PDF e destaques vinculados
+- [ ] Etapa 3 — referência ABNT, DOI, busca, filtros, trechos por tema, exportação da revisão
+- [ ] Etapa 4 — rascunhos, exportação Word/PDF, até 3 painéis
