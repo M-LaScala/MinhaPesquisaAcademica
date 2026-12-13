@@ -142,3 +142,14 @@ Princípios:
 - **Arquivo repetido**: o PDF é identificado pelo SHA-256; se já existir no projeto, o app pergunta (abrir o existente ou cadastrar mesmo assim). Nova versão de um artigo = nova fonte.
 - Onde parou a leitura é salvo por arquivo (`last_page`).
 
+## 10. Decisões tomadas na Etapa 3
+
+- **Formatador ABNT** em `src/shared/abnt.ts`, função pura testada (`npm test`, um caso por tipo). Recebe os dados por *função* do campo (role), então renomear campos não quebra a referência. Cada tipo de fonte (lista editável) aponta para um **modelo** (`options.tkey`): a pessoa usuária pode renomear tipos ou criar novos escolhendo o modelo mais próximo em Configurações → Menus.
+- Regras aplicadas: autoria em `SOBRENOME, Prenome` separada por `;`; entidade com o primeiro nível em maiúsculas (`BRASIL. Ministério…`); sem autoria → entrada pelo título com a primeira palavra em maiúsculas; destaque em negrito no periódico/veículo (artigo, notícia) ou no título (livro, relatório, página, documento) ou no título do livro (capítulo); periódico com mês e ano; edição só a partir da 2ª; `[S. l.]`, `[s. n.]`, `[s. d.]` quando falta e **sempre apontado como pendência**.
+- **Edição da norma**: o formatador segue as regras gerais da NBR 6023:2018 e mostra isso na ficha. Quando a orientação confirmar 2018 × 2025, ajustamos os detalhes que mudarem e acrescentamos testes.
+- Campos novos (migração v3): *Título do livro*, *Organizadores do livro* (capítulos) e *Descrição física* (livro, relatório, vídeo).
+- **DOI**: consulta ao Crossref feita pelo processo principal (sem e-mail/identificação pessoal). O app mostra uma comparação campo a campo antes de gravar; o que ela digitou vem **desmarcado**; o que for gravado fica marcado como "importado (DOI)" e vira manual ao ser editado. Também procura o DOI no texto das primeiras páginas do PDF.
+- **Busca e filtros** ficam no estado da interface (não alteram dados). Filtros de fonte (fonte, autoria, ano, tipo, status, perguntas Sim/Não com "sem resposta" ≠ "Não") e de trecho (categoria, objetivo); a busca de texto ignora acentos. Com filtro de categoria, a tabela mostra só as colunas dessas categorias.
+- **Trechos por tema** é outra visão dos mesmos registros: editar comentário/síntese/nota/objetivo ali muda a tabela.
+- **Exportação**: Excel com blocos mesclados, cabeçalho em dois níveis e cores das categorias (ExcelJS); CSV com uma linha por trecho (separador `;` e BOM para abrir com acentos no Excel); escolha explícita entre projeto completo e resultado filtrado; exportação por tema.
+

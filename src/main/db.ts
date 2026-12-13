@@ -207,6 +207,36 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_highlights_file ON highlights(source_file_id);
   CREATE INDEX idx_highlights_excerpt ON highlights(excerpt_id);
+  `,
+  /* v3: modelo de referência por tipo de fonte e campos para capítulo/descrição física */ `
+  ALTER TABLE options ADD COLUMN tkey TEXT;
+  UPDATE options SET tkey = CASE name
+      WHEN 'Artigo científico on-line' THEN 'artigo_online'
+      WHEN 'Artigo científico impresso' THEN 'artigo_impresso'
+      WHEN 'Livro' THEN 'livro'
+      WHEN 'Capítulo de livro' THEN 'capitulo'
+      WHEN 'Relatório' THEN 'relatorio'
+      WHEN 'Página da internet' THEN 'pagina_web'
+      WHEN 'Documento oficial on-line' THEN 'doc_oficial'
+      WHEN 'Notícia on-line' THEN 'noticia'
+      WHEN 'Vídeo' THEN 'video'
+    END
+    WHERE list_key IN (SELECT id FROM field_defs WHERE role = 'source_type');
+
+  CREATE TEMP TABLE _anchor AS
+    SELECT p.id AS project_id,
+      COALESCE((SELECT position FROM field_defs f WHERE f.project_id = p.id AND f.level = 'source' AND f.role = 'pages'),
+               (SELECT MAX(position) FROM field_defs f WHERE f.project_id = p.id AND f.level = 'source'), 0) AS pos
+    FROM projects p;
+  UPDATE field_defs SET position = position + 3
+    WHERE level = 'source' AND position > (SELECT pos FROM _anchor a WHERE a.project_id = field_defs.project_id);
+  INSERT INTO field_defs (id, project_id, level, name, type, role, position, hidden)
+    SELECT lower(hex(randomblob(16))), project_id, 'source', 'Título do livro (capítulos)', 'text', 'container_title', pos + 1, 1 FROM _anchor;
+  INSERT INTO field_defs (id, project_id, level, name, type, role, position, hidden)
+    SELECT lower(hex(randomblob(16))), project_id, 'source', 'Organizadores do livro (capítulos)', 'authors', 'container_authors', pos + 2, 1 FROM _anchor;
+  INSERT INTO field_defs (id, project_id, level, name, type, role, position, hidden)
+    SELECT lower(hex(randomblob(16))), project_id, 'source', 'Descrição física (ex.: 250 p.; 1 vídeo (12 min))', 'text', 'extent', pos + 3, 1 FROM _anchor;
+  DROP TABLE _anchor;
   `
 ]
 

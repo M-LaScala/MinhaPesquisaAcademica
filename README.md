@@ -29,5 +29,5 @@ Pasta de dados do app (`~/Library/Application Support/Minha Pesquisa/dados` no M
 - [x] Etapa 0 — esqueleto, banco com migrações, salvamento com indicador, lixeira, backup/restauração
 - [x] Etapa 1 — projetos, biblioteca, ficha da fonte, campos editáveis, tabela em blocos, categorias com 5 colunas
 - [x] Etapa 2 — leitor de PDF (pdf.js), destaques por categoria que viram linhas na tabela, destaque comum, marcar área em PDF digitalizado, tabela ao lado, voltar do trecho para o PDF, retomar leitura
-- [ ] Etapa 3 — referência ABNT, DOI, busca, filtros, trechos por tema, exportação da revisão
+- [x] Etapa 3 — referência ABNT calculada (9 tipos, com pendências e testes), busca por DOI (Crossref), busca e filtros na tabela, trechos por tema, exportação Excel/CSV
 - [ ] Etapa 4 — rascunhos, exportação Word/PDF, até 3 painéis

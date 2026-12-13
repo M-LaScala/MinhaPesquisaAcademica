@@ -8,7 +8,11 @@ import { SourceDrawer } from '../components/SourceDrawer'
 import { ColumnsPanel } from '../components/ColumnsPanel'
 import { Modal } from '../components/common'
 import { BASE_SUBS, type SubDef } from './columns'
-import { contrastText, excerptText, optionsFor, pageLabel, softTint, sourceShortLabel } from '../util'
+import { contrastText, excerptText, optionsFor, pageLabel, pendingNames, referenceFor, softTint, sourceShortLabel } from '../util'
+import { RefText } from '../components/Reference'
+import { FilterBar } from '../components/FilterBar'
+import { ExportReviewModal } from '../components/ExportModal'
+import { applyFilters } from '../filters'
 
 interface GenCol {
   kind: 'gen'
@@ -93,7 +97,18 @@ export function ReviewView(props: { embedded?: boolean } = {}): ReactNode {
   const updateView = useStore((s) => s.updateView)
   const reload = useStore((s) => s.reload)
   const persist = useStore((s) => s.persist)
-  const { gen, subs, cats } = useColumns(data)
+  const columns = useColumns(data)
+  const filters = useStore((s) => s.filters)
+  // Com filtro de categoria, só as colunas dessas categorias aparecem (as outras ficariam vazias).
+  const { gen, subs, cats } = useMemo(() => {
+    if (!filters.categoryIds.length) return columns
+    const keep = new Set(filters.categoryIds)
+    return {
+      gen: columns.gen,
+      subs: columns.subs.filter((c) => keep.has(c.cat.id)),
+      cats: columns.cats.filter((c) => keep.has(c.id))
+    }
+  }, [columns, filters.categoryIds])
   const [tempWidths, setTempWidths] = useState<Record<string, number>>({})
   const [showColumns, setShowColumns] = useState(false)
   const [drawerSource, setDrawerSource] = useState<string | null>(null)
@@ -138,13 +153,10 @@ export function ReviewView(props: { embedded?: boolean } = {}): ReactNode {
   const widthOf = (c: Col): number => tempWidths[c.id] ?? c.width
   const totalWidth = cols.reduce((sum, c) => sum + widthOf(c), 0)
 
-  // Trechos agrupados por fonte, na ordem do artigo (página e posição).
-  const bySource = useMemo(() => {
-    const map = new Map<string, Excerpt[]>()
-    for (const s of data.sources) map.set(s.id, [])
-    for (const e of data.excerpts) map.get(e.source_id)?.push(e)
-    return map
-  }, [data.sources, data.excerpts])
+  // Trechos agrupados por fonte, na ordem do artigo (página e posição), já com os filtros aplicados.
+  const result = useMemo(() => applyFilters(data, filters), [data, filters])
+  const bySource = result.excerptsBySource
+  const [showExport, setShowExport] = useState(false)
 
   useEffect(() => {
     if (!focusSourceId) return
@@ -225,6 +237,9 @@ export function ReviewView(props: { embedded?: boolean } = {}): ReactNode {
           </span>
         </div>
         <div className="view-actions">
+          <button className="btn" onClick={() => setShowExport(true)}>
+            <Icon name="download" /> Exportar
+          </button>
           <button className="btn" onClick={() => setShowColumns((v) => !v)} aria-expanded={showColumns}>
             <Icon name="columns" /> Colunas
           </button>
@@ -234,6 +249,7 @@ export function ReviewView(props: { embedded?: boolean } = {}): ReactNode {
         </div>
         {showColumns && <ColumnsPanel onClose={() => setShowColumns(false)} />}
       </div>
+      <FilterBar shown={{ sources: result.sources.length, excerpts: result.excerptCount }} />
 
       <div className="table-scroll" ref={scrollRef}>
         <table
@@ -313,7 +329,7 @@ export function ReviewView(props: { embedded?: boolean } = {}): ReactNode {
               })}
             </tr>
           </thead>
-          {data.sources.map((s) => (
+          {result.sources.map((s) => (
             <SourceBlock
               key={s.id}
               source={s}
@@ -327,6 +343,14 @@ export function ReviewView(props: { embedded?: boolean } = {}): ReactNode {
             />
           ))}
         </table>
+        {result.active && result.sources.length === 0 && (
+          <div className="empty-state">
+            <p>Nenhum trecho ou fonte corresponde aos filtros.</p>
+            <button className="btn" onClick={() => useStore.getState().clearFilters()}>
+              Limpar filtros
+            </button>
+          </div>
+        )}
         {data.sources.length === 0 && (
           <div className="empty-state">
             <p>Nenhuma fonte ainda.</p>
@@ -370,6 +394,7 @@ export function ReviewView(props: { embedded?: boolean } = {}): ReactNode {
       {drawerSource && <SourceDrawer sourceId={drawerSource} onClose={() => setDrawerSource(null)} />}
       {newExcerptFor && <NewExcerptModal sourceId={newExcerptFor} onClose={() => setNewExcerptFor(null)} />}
       {openExcerpt && <ExcerptModal excerptId={openExcerpt} onClose={() => setOpenExcerpt(null)} />}
+      {showExport && <ExportReviewModal result={result} onClose={() => setShowExport(false)} />}
     </div>
   )
 }
@@ -412,8 +437,7 @@ const SourceBlock = memo(
             {ex === null ? (
               subs.length > 0 && (
                 <td colSpan={subs.length} className="no-excerpts">
-                  Ainda sem trechos. Use <strong>+ Trecho</strong> na coluna da fonte (na etapa 2, destacar no PDF cria as
-                  linhas automaticamente).
+                  Ainda sem trechos. Destaque no PDF (Leitura) ou use <strong>+ Trecho</strong> na coluna da fonte.
                 </td>
               )
             ) : (
@@ -491,8 +515,22 @@ function GeneralCell({ source, field, data }: { source: Source; field: FieldDef;
       )
     case 'yesno':
       return <YesNoInput value={value ?? null} onChange={save} />
-    case 'reference':
-      return <div className="muted small ref-placeholder">Calculada a partir dos dados da fonte (etapa 3).</div>
+    case 'reference': {
+      const r = referenceFor(data, source)
+      const pend = pendingNames(data, r)
+      return (
+        <div className="ref-cell">
+          <span className="ref-cell-text">
+            <RefText r={r} />
+          </span>
+          {pend.length > 0 && (
+            <span className="badge warn" title={`Faltam: ${pend.join(', ')}`}>
+              {pend.length} pendência{pend.length > 1 ? 's' : ''}
+            </span>
+          )}
+        </div>
+      )
+    }
     case 'authors':
     case 'date':
       return (

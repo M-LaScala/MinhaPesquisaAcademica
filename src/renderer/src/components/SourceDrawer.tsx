@@ -5,6 +5,7 @@ import { FieldValueEditor } from './editors'
 import { fileOf, sourceShortLabel, sourceTitle } from '../util'
 import { attachPdfToSource } from '../pdfActions'
 import { BIBLIO_ROLES } from '@shared/types'
+import { DoiImport, ReferenceBox } from './Reference'
 
 /** Ficha completa da fonte: todos os campos gerais, inclusive os ocultos na tabela. */
 export function SourceDrawer(props: { sourceId: string; onClose: () => void; showGoToReview?: boolean }): ReactNode {
@@ -87,12 +88,19 @@ export function SourceDrawer(props: { sourceId: string; onClose: () => void; sho
               </>
             )}
           </div>
-          {fields.map((f) => (
+          <ReferenceBox source={source} />
+          <DoiImport source={source} key={source.id} />
+          {fields.filter((f) => f.role !== 'reference').map((f) => (
             <div className="form-field" key={f.id}>
               <label className="form-label">
                 {f.name}
                 {f.hidden && <span className="tag subtle">oculto na tabela</span>}
                 {f.role && BIBLIO_ROLES.includes(f.role) && <span className="tag">usado na referência</span>}
+                {source.origins[f.id] && (
+                  <span className="tag imported" title="Preenchido automaticamente; editar transforma em valor manual">
+                    importado ({source.origins[f.id] === 'doi' ? 'DOI' : 'PDF'})
+                  </span>
+                )}
               </label>
               <FieldValueEditor
                 field={f}

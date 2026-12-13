@@ -285,7 +285,7 @@ export function FieldValueEditor(props: {
     case 'yesno':
       return <YesNoInput value={value ?? null} onChange={props.onChange} />
     case 'reference':
-      return <div className="muted small">A referência é calculada a partir dos outros campos (chega na etapa 3).</div>
+      return <div className="muted small">Calculada a partir dos outros campos (veja no topo da ficha).</div>
     case 'longtext':
       return <TextInput multiline value={typeof value === 'string' ? value : ''} onCommit={props.onChange} />
     default:

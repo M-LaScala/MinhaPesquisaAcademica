@@ -1,6 +1,7 @@
 // Configuração inicial de um projeto novo. Tudo aqui é editável pela usuária depois:
 // nada disto é regra do software.
 import type { FieldRole, FieldType } from '@shared/types'
+import { REF_TYPES } from '@shared/abnt'
 
 export const DEFAULT_PALETTE: { name: string; hex: string }[] = [
   { name: 'Verde pastel', hex: '#D8FFA2' },
@@ -47,20 +48,11 @@ export interface TemplateField {
   type: FieldType
   role?: FieldRole
   hidden?: boolean
-  options?: string[]
+  options?: (string | { name: string; tkey: string })[]
 }
 
-export const SOURCE_TYPE_OPTIONS = [
-  'Artigo científico on-line',
-  'Artigo científico impresso',
-  'Livro',
-  'Capítulo de livro',
-  'Relatório',
-  'Página da internet',
-  'Documento oficial on-line',
-  'Notícia on-line',
-  'Vídeo'
-]
+/** Tipos de fonte iniciais; `tkey` liga o tipo ao modelo de referência (o nome pode ser trocado). */
+export const SOURCE_TYPE_OPTIONS: { name: string; tkey: string }[] = REF_TYPES.map((t) => ({ name: t.label, tkey: t.key }))
 
 export const READ_STATUS_OPTIONS = ['Ler', 'Lendo', 'Lido', 'Fichado', 'Descartado']
 
@@ -79,6 +71,9 @@ export const DEFAULT_SOURCE_FIELDS: TemplateField[] = [
   { name: 'Número/fascículo (n.)', type: 'text', role: 'issue', hidden: true },
   { name: 'Edição', type: 'text', role: 'edition', hidden: true },
   { name: 'Páginas (inicial–final)', type: 'text', role: 'pages', hidden: true },
+  { name: 'Título do livro (capítulos)', type: 'text', role: 'container_title', hidden: true },
+  { name: 'Organizadores do livro (capítulos)', type: 'authors', role: 'container_authors', hidden: true },
+  { name: 'Descrição física (ex.: 250 p.; 1 vídeo (12 min))', type: 'text', role: 'extent', hidden: true },
   { name: 'Data de publicação', type: 'date', role: 'pub_date' },
   { name: 'Jurisdição', type: 'text', role: 'jurisdiction', hidden: true },
   { name: 'Órgão', type: 'text', role: 'organ', hidden: true },

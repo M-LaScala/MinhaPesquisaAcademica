@@ -1,3 +1,4 @@
+import { ABNT_LABEL, REF_TYPES } from '@shared/abnt'
 import { useEffect, useState, type ReactNode } from 'react'
 import { BIBLIO_ROLES, FIELD_TYPE_LABELS, type Category, type DataInfo, type FieldDef, type FieldType, type TrashItem } from '@shared/types'
 import { useStore } from '../store'
@@ -372,7 +373,7 @@ function FieldsTab(): ReactNode {
 
 // ------------------------------------------------------------------ Menus
 
-function OptionList(props: { listKey: string; title: string; hint?: string }): ReactNode {
+function OptionList(props: { listKey: string; title: string; hint?: string; refTypes?: boolean }): ReactNode {
   const data = useStore((s) => s.data)!
   const structural = useStructural()
   const confirm = useStore((s) => s.confirm)
@@ -404,6 +405,22 @@ function OptionList(props: { listKey: string; title: string; hint?: string }): R
               key={o.name}
               onBlur={(e) => e.target.value.trim() && e.target.value !== o.name && void structural(() => window.api.renameOption(o.id, e.target.value))}
             />
+            {props.refTypes && (
+              <select
+                className="form-input ref-model"
+                value={o.tkey ?? ''}
+                title="Modelo de referência ABNT usado para este tipo"
+                aria-label={`Modelo de referência de ${o.name}`}
+                onChange={(e) => void structural(() => window.api.setOptionKey(o.id, e.target.value || null))}
+              >
+                <option value="">Sem modelo (referência genérica)</option>
+                {REF_TYPES.map((t) => (
+                  <option key={t.key} value={t.key}>
+                    Modelo: {t.label}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               className="icon-btn"
               title="Excluir opção"
@@ -454,7 +471,19 @@ function MenusTab(): ReactNode {
         hint="Opções do campo “Objetivo específico relacionado” de cada trecho. Escreva aqui os objetivos reais do projeto."
       />
       {selects.map((f) => (
-        <OptionList key={f.id} listKey={f.id} title={f.name} hint={f.level === 'excerpt' ? 'Campo de cada trecho' : 'Campo geral da fonte'} />
+        <OptionList
+          key={f.id}
+          listKey={f.id}
+          title={f.name}
+          refTypes={f.role === 'source_type'}
+          hint={
+            f.role === 'source_type'
+              ? `Cada tipo usa um modelo de referência (${ABNT_LABEL}). Você pode renomear os tipos e criar outros, escolhendo o modelo mais próximo.`
+              : f.level === 'excerpt'
+                ? 'Campo de cada trecho'
+                : 'Campo geral da fonte'
+          }
+        />
       ))}
     </>
   )

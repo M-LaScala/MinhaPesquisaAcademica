@@ -2,7 +2,7 @@
 // Uso: npm run build && node scripts/verificar.mjs [pasta-de-saida]
 import { _electron as electron } from 'playwright-core'
 import { createRequire } from 'node:module'
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { gerarPdfTeste } from './pdf-teste.mjs'
@@ -13,7 +13,25 @@ const outDir = resolve(process.argv[2] ?? join(root, 'out', 'screenshots'))
 mkdirSync(outDir, { recursive: true })
 const userData = mkdtempSync(join(tmpdir(), 'minha-pesquisa-teste-'))
 const pdfPath = await gerarPdfTeste(join(userData, 'artigo-ficticio.pdf'))
-const env = { ...process.env, MP_USER_DATA: userData, MP_TEST_PICK_PDF: pdfPath }
+const exportDir = join(userData, 'exportacoes')
+mkdirSync(exportDir)
+const doiFixture = join(userData, 'doi.json')
+writeFileSync(
+  doiFixture,
+  JSON.stringify({
+    message: {
+      type: 'journal-article',
+      DOI: '10.9999/ficticio.2026.1',
+      title: ['Inteligência artificial e poder estatal'],
+      'container-title': ['Revista Fictícia de Relações Internacionais'],
+      author: [{ given: 'Ana', family: 'Costa' }],
+      volume: '13',
+      pages: '45-67',
+      issued: { 'date-parts': [[2026, 7]] }
+    }
+  })
+)
+const env = { ...process.env, MP_USER_DATA: userData, MP_TEST_PICK_PDF: pdfPath, MP_TEST_EXPORT_DIR: exportDir, MP_TEST_DOI_FIXTURE: doiFixture }
 
 const errors = []
 const app = await electron.launch({
@@ -97,7 +115,93 @@ try {
   await win.waitForSelector('text=Trecho de teste inserido')
   step('Exclusão foi para a lixeira e a restauração trouxe o trecho de volta')
 
-  // 7) Leitor de PDF: nova fonte a partir de PDF, destaque por categoria vira linha na tabela
+  // 7) Etapa 3 — referência ABNT, busca, filtros, exportação, DOI, trechos por tema
+  const refCell = win.locator('tbody.block').first().locator('.ref-cell')
+  await refCell.locator('strong', { hasText: 'Revista Fictícia de Relações Internacionais' }).waitFor()
+  const refText = await refCell.locator('.ref-cell-text').innerText()
+  if (!refText.startsWith('COSTA, Ana. Inteligência artificial e poder estatal. Revista Fictícia'))
+    throw new Error('Referência inesperada: ' + refText)
+  step('Referência ABNT calculada aparece na tabela, com o periódico em negrito')
+
+  await win.getByLabel('Buscar na revisão').fill('semicondutores')
+  await win.waitForSelector('text=Mostrando 1 de')
+  if ((await win.locator('tbody.block').count()) !== 1) throw new Error('Busca deveria mostrar 1 fonte')
+  await shot('18-busca')
+  await win.getByRole('button', { name: 'Limpar filtros' }).click()
+  await win.waitForFunction(() => document.querySelectorAll('tbody.block').length === 3)
+
+  await win.getByRole('button', { name: /^Filtros/ }).click()
+  const yn = win.locator('.filter-grid section', { hasText: 'Descreve papel da IA' })
+  await yn.getByRole('button', { name: 'Sem resposta' }).click()
+  await win.waitForFunction(() => document.querySelectorAll('tbody.block').length === 1)
+  await win.waitForSelector('tbody.block >> text=Governança da IA no Sul Global')
+  await yn.getByRole('button', { name: 'Não', exact: true }).click()
+  await win.waitForSelector('tbody.block >> text=Autonomia tecnológica')
+  if ((await win.locator('tbody.block').count()) !== 1) throw new Error('Filtro "Não" deveria mostrar 1 fonte')
+  step('Filtro Sim/Não distingue "sem resposta" de "Não"')
+  await yn.getByRole('button', { name: 'Todas' }).click()
+  await win.locator('.filter-grid .chip.toggle', { hasText: 'Evidências' }).click()
+  await win.waitForSelector('text=Mostrando 2 de')
+  await shot('19-filtro-categoria')
+  await win.locator('.view-title').click()
+
+  await win.getByRole('button', { name: 'Exportar' }).click()
+  await win.getByRole('button', { name: 'Exportar', exact: true }).last().click()
+  await win.waitForSelector('text=Exportado:')
+  await win.getByRole('button', { name: 'Exportar' }).click()
+  await win.getByLabel(/CSV/).check()
+  await win.getByLabel(/Projeto completo/).check()
+  await win.getByRole('button', { name: 'Exportar', exact: true }).last().click()
+  await win.waitForFunction(() => document.body.innerText.includes('.csv'))
+  const ExcelJS = (await import('exceljs')).default
+  const xlsxPath = join(exportDir, 'Exemplo — IA e equilíbrio de poder (dados fictícios) - revisão (filtrada).xlsx')
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.readFile(xlsxPath)
+  const ws = wb.worksheets[0]
+  if (ws.getCell(1, 1).value !== 'Fonte') throw new Error('Cabeçalho do Excel inesperado')
+  if (!Object.keys(ws._merges ?? {}).length) throw new Error('Excel sem células mescladas')
+  const csv = readFileSync(join(exportDir, 'Exemplo — IA e equilíbrio de poder (dados fictícios) - revisão.csv'), 'utf8')
+  if (!csv.includes('COSTA, Ana.') || csv.split('\r\n').length < 8) throw new Error('CSV incompleto')
+  step('Exportou Excel (resultado filtrado, com mesclagem) e CSV (projeto completo)')
+  await win.getByRole('button', { name: 'Limpar filtros' }).click()
+
+  // Ficha: referência completa, pendências e importação pelo DOI sem sobrescrever o que foi digitado
+  await win.locator('tbody.block').first().getByRole('button', { name: 'Ficha' }).click()
+  await win.waitForSelector('.drawer .ref-box')
+  await win.getByLabel('DOI para buscar').fill('10.9999/ficticio.2026.1')
+  await win.getByRole('button', { name: 'Buscar dados pelo DOI' }).click()
+  await win.waitForSelector('text=Dados encontrados pelo DOI')
+  await shot('20-importar-doi')
+  const volBox = win.locator('.import-table tr', { hasText: 'Volume' }).locator('input[type=checkbox]')
+  if (await volBox.isChecked()) throw new Error('Volume digitado à mão não deveria vir marcado')
+  await win.getByRole('button', { name: /Preencher 1 campo/ }).click()
+  await win.waitForSelector('.drawer .tag.imported')
+  await win.waitForSelector('.drawer .ref-text >> text=DOI: 10.9999/ficticio.2026.1')
+  await shot('21-ficha-referencia')
+  step('DOI preencheu só o campo vazio (marcado como importado); volume digitado foi preservado')
+  await win.getByRole('button', { name: 'Concluir' }).click()
+
+  // Trechos por tema: mesmo registro da tabela
+  await win.getByRole('button', { name: 'Trechos por tema' }).click()
+  await win.locator('.theme-item', { hasText: 'Evidências' }).click()
+  await win.waitForFunction(() => document.querySelectorAll('.theme-card').length === 2)
+  const card = win.locator('.theme-card', { hasText: 'infraestrutura de dados' })
+  await card.locator('.cell-text').first().click()
+  await win.keyboard.press('Control+A')
+  await win.keyboard.type('Comentário feito na visão por tema')
+  await win.keyboard.press('Enter')
+  await win.waitForSelector('.save-state.ok')
+  await shot('22-trechos-por-tema')
+  await win.getByRole('button', { name: 'Revisão de literatura' }).click()
+  await win.waitForSelector('table.review >> text=Comentário feito na visão por tema')
+  step('Comentário editado na visão por tema aparece na tabela (mesmo registro)')
+
+  await win.getByRole('button', { name: 'Configurações' }).click()
+  await win.getByRole('tab', { name: 'Menus e objetivos' }).click()
+  await win.waitForSelector('select.ref-model')
+  await shot('23-config-tipos')
+
+  // 8) Leitor de PDF: nova fonte a partir de PDF, destaque por categoria vira linha na tabela
   await win.getByRole('button', { name: 'Biblioteca' }).click()
   await win.getByRole('button', { name: 'Nova fonte a partir de PDF' }).click()
   await win.waitForSelector('.drawer .file-box')
@@ -178,7 +282,7 @@ try {
   step('Botão PDF na tabela abriu o leitor na passagem certa')
   await shot('17-volta-ao-pdf')
 
-  // 8) Persistência: fechar e reabrir
+  // 9) Persistência: fechar e reabrir
   await app.close()
   const app2 = await electron.launch({
     executablePath: require('electron'),

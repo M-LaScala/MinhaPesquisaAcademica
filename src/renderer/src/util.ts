@@ -1,3 +1,4 @@
+import { referenceOf, type BiblioData, type Reference } from '@shared/abnt'
 import type { Author, Excerpt, FieldDef, FieldValue, OptionItem, PartialDate, ProjectData, Source, SourceFile } from '@shared/types'
 
 export const MONTHS_ABNT = ['jan.', 'fev.', 'mar.', 'abr.', 'maio', 'jun.', 'jul.', 'ago.', 'set.', 'out.', 'nov.', 'dez.']
@@ -129,4 +130,30 @@ export function contrastText(hex: string | undefined): string {
 export function cleanError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err)
   return msg.replace(/^Error invoking remote method 'api': (Error: )?/, '')
+}
+
+const refCache = new WeakMap<Source, { fields: FieldDef[]; options: OptionItem[]; ref: Reference }>()
+
+/** Referência ABNT calculada (com cache por versão dos dados). */
+export function referenceFor(data: ProjectData, s: Source): Reference {
+  const c = refCache.get(s)
+  if (c && c.fields === data.fields && c.options === data.options) return c.ref
+  const ref = referenceOf(data.fields, data.options, s)
+  refCache.set(s, { fields: data.fields, options: data.options, ref })
+  return ref
+}
+
+/** Nomes visíveis dos campos pendentes (usa o nome que a usuária deu ao campo). */
+export function pendingNames(data: ProjectData, ref: Reference): string[] {
+  const names = ref.pending.map((k: keyof BiblioData) => data.fields.find((f) => f.role === k)?.name ?? k)
+  if (!ref.type) names.unshift('Tipo de fonte (ou modelo do tipo)')
+  return names
+}
+
+/** Mistura a cor com branco e devolve em #rrggbb (para planilhas). */
+export function mixHex(hex: string | undefined, amount: number): string | undefined {
+  if (!hex) return undefined
+  const [r, g, b] = hexToRgb(hex)
+  const mix = (c: number): string => Math.round(255 - (255 - c) * amount).toString(16).padStart(2, '0')
+  return `#${mix(r)}${mix(g)}${mix(b)}`
 }

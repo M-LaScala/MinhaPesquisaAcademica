@@ -1,8 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import * as pdfjs from 'pdfjs-dist'
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
+import { openPdf, pdfjs } from './pdfjs'
 import type { Anchor, AnchorRect, Excerpt, Highlight, SourceFile } from '@shared/types'
 import { useStore } from '../../store'
 import { Icon } from '../common'
@@ -10,10 +9,7 @@ import { ExcerptModal, NewExcerptModal } from '../ExcerptModals'
 import { anchorPages, cleanText, highlightColors, hitTest, mergeRects } from './geometry'
 import { cleanError, contrastText, sourceTitle } from '../../util'
 
-pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
-
 const PAGE_GAP = 16
-const asset = (p: string): string => new URL(`./pdfjs/${p}/`, window.location.href).href
 
 interface PendingSel {
   anchor: Anchor
@@ -73,7 +69,7 @@ export function PdfViewer(props: Props): ReactNode {
   // ---- Carregar o documento
   useEffect(() => {
     let cancelled = false
-    let task: ReturnType<typeof pdfjs.getDocument> | null = null
+    let task: ReturnType<typeof openPdf> | null = null
     setDoc(null)
     setBaseSize(null)
     setSizes({})
@@ -83,14 +79,7 @@ export function PdfViewer(props: Props): ReactNode {
     setPopover(null)
     ;(async () => {
       const bytes = await window.api.readPdf(file.id)
-      task = pdfjs.getDocument({
-        data: bytes,
-        cMapUrl: asset('cmaps'),
-        cMapPacked: true,
-        standardFontDataUrl: asset('standard_fonts'),
-        wasmUrl: asset('wasm'),
-        iccUrl: asset('iccs')
-      } as Parameters<typeof pdfjs.getDocument>[0])
+      task = openPdf(bytes)
       const loaded = await task.promise
       if (cancelled) return
       const first = await loaded.getPage(1)

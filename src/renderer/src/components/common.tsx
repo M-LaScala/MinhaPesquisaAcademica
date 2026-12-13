@@ -26,7 +26,17 @@ const ICONS: Record<string, string> = {
   edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
   link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
   restore: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5',
-  save: 'M5 3h11l3 3v15H5zM8 3v5h7V3M8 14h8v7H8z'
+  save: 'M5 3h11l3 3v15H5zM8 3v5h7V3M8 14h8v7H8z',
+  search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-4.3-4.3',
+  filter: 'M3 5h18l-7 8v6l-4 2v-8z',
+  download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  layout: 'M3 4h18v16H3zM12 4v16M12 12h9',
+  maximize: 'M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5',
+  minimize: 'M3 8h5V3M21 8h-5V3M3 16h5v5M21 16h-5v5',
+  quote: 'M7 7h4v4c0 3-2 5-4 6M14 7h4v4c0 3-2 5-4 6',
+  undo: 'M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3',
+  redo: 'M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3'
 }
 
 export function Icon({ name, size = 16 }: { name: keyof typeof ICONS | string; size?: number }): ReactNode {

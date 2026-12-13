@@ -1,3 +1,4 @@
+import { EMPTY_FILTERS, type Filters } from './filters'
 import { create } from 'zustand'
 import type {
   CategoryPatch,
@@ -62,6 +63,11 @@ interface State {
   readerFileId: string | null
   readerTarget: ReaderTarget | null
 
+  /** Filtros da revisão (valem para a tabela e para a exportação do resultado filtrado). */
+  filters: Filters
+  setFilters(patch: Partial<Filters>): void
+  clearFilters(): void
+
   init(): Promise<void>
   setArea(area: Area): void
   openSourceInReview(sourceId: string): void
@@ -103,6 +109,13 @@ export const useStore = create<State>((set, get) => ({
   toast: null,
   readerFileId: null,
   readerTarget: null,
+  filters: EMPTY_FILTERS,
+  setFilters(patch) {
+    set((s) => ({ filters: { ...s.filters, ...patch } }))
+  },
+  clearFilters() {
+    set({ filters: EMPTY_FILTERS })
+  },
 
   async init() {
     try {
@@ -133,7 +146,7 @@ export const useStore = create<State>((set, get) => ({
     const data = await api.getProjectData(id)
     localStorage.setItem(LAST_PROJECT_KEY, id)
     const changed = get().projectId !== id
-    set({ projectId: id, data, loadError: null, ...(changed ? { readerFileId: null, readerTarget: null } : {}) })
+    set({ projectId: id, data, loadError: null, ...(changed ? { readerFileId: null, readerTarget: null, filters: EMPTY_FILTERS } : {}) })
   },
 
   async reload() {
@@ -218,7 +231,14 @@ export const useStore = create<State>((set, get) => ({
             data: {
               ...s.data,
               sources: s.data.sources.map((src) =>
-                src.id === sourceId ? { ...src, values: { ...src.values, [fieldId]: value } } : src
+                src.id === sourceId
+                  ? {
+                      ...src,
+                      values: { ...src.values, [fieldId]: value },
+                      // Editar à mão transforma o valor importado em manual.
+                      origins: Object.fromEntries(Object.entries(src.origins).filter(([k]) => k !== fieldId))
+                    }
+                  : src
               )
             }
           }

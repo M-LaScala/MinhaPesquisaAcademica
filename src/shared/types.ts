@@ -1,3 +1,4 @@
+import type { DoiLookup } from './crossref'
 // Tipos compartilhados entre o processo principal (banco) e a interface.
 
 export type FieldLevel = 'source' | 'excerpt'
@@ -45,6 +46,9 @@ export type FieldRole =
   | 'reference'
   | 'read_status'
   | 'discard_reason'
+  | 'container_title'
+  | 'container_authors'
+  | 'extent'
 
 /** Papéis usados pelo formatador de referências: avisar antes de remover. */
 export const BIBLIO_ROLES: FieldRole[] = [
@@ -65,7 +69,10 @@ export const BIBLIO_ROLES: FieldRole[] = [
   'link',
   'doi',
   'access_date',
-  'source_type'
+  'source_type',
+  'container_title',
+  'container_authors',
+  'extent'
 ]
 
 export interface ViewSettings {
@@ -117,6 +124,8 @@ export interface OptionItem {
   list_key: string
   name: string
   position: number
+  /** Chave interna (ex.: modelo de referência de um tipo de fonte). Independe do nome visível. */
+  tkey: string | null
 }
 
 export interface Author {
@@ -135,10 +144,14 @@ export interface PartialDate {
 
 export type FieldValue = string | Author[] | PartialDate | null
 
+export type ValueOrigin = 'manual' | 'doi' | 'pdf'
+
 export interface Source {
   id: string
   created_at: string
   values: Record<string, FieldValue>
+  /** Origem dos valores importados (ausente = digitado pela usuária). */
+  origins: Record<string, ValueOrigin>
 }
 
 /** Retângulo de um destaque, em coordenadas relativas à página (0 a 1). */
@@ -288,6 +301,37 @@ export interface BackupResult {
   canceled?: boolean
 }
 
+export interface SheetCell {
+  v: string
+  /** Texto com partes em negrito (ex.: referência ABNT). */
+  rich?: { t: string; b?: boolean }[]
+  fill?: string
+  color?: string
+  bold?: boolean
+  center?: boolean
+  wrap?: boolean
+  /** Última linha de um bloco de fonte: borda inferior mais forte. */
+  blockEnd?: boolean
+}
+
+export interface SheetSpec {
+  name: string
+  /** Largura das colunas, em caracteres. */
+  widths: number[]
+  header: (SheetCell | null)[][]
+  body: (SheetCell | null)[][]
+  /** Células mescladas, em linhas/colunas absolutas a partir de 1 (cabeçalho incluído). */
+  merges: { r1: number; c1: number; r2: number; c2: number }[]
+  freeze?: { rows: number; cols: number }
+}
+
+export interface ExportFile {
+  kind: 'xlsx' | 'csv'
+  defaultName: string
+  sheets?: SheetSpec[]
+  text?: string
+}
+
 /** Contrato da API exposta pelo processo principal. Todas as chamadas são assíncronas na interface. */
 export interface ApiSpec {
   listProjects(): Project[]
@@ -299,6 +343,7 @@ export interface ApiSpec {
 
   createSource(projectId: string): Source
   setSourceValue(sourceId: string, fieldId: string, value: FieldValue): void
+  applyImported(sourceId: string, entries: { fieldId: string; value: FieldValue }[], origin: ValueOrigin): void
   deleteSource(id: string): void
   countSourceExcerpts(id: string): number
 
@@ -337,6 +382,7 @@ export interface ApiSpec {
   moveOption(id: string, direction: -1 | 1): void
   countOptionUses(id: string): number
   deleteOption(id: string): void
+  setOptionKey(id: string, tkey: string | null): void
 
   createColor(projectId: string, name: string, hex: string): Color
   updateColor(id: string, name: string, hex: string): void
@@ -344,6 +390,9 @@ export interface ApiSpec {
   listTrash(projectId: string | null): TrashItem[]
   restore(kind: TrashKind, id: string): void
   purge(kind: TrashKind, id: string): void
+
+  lookupDoi(doi: string): Promise<DoiLookup>
+  saveExport(file: ExportFile): Promise<BackupResult>
 
   dataInfo(): DataInfo
   backupNow(): Promise<BackupResult>
@@ -361,6 +410,7 @@ export const API_METHODS: ApiMethod[] = [
   'updateView',
   'createSource',
   'setSourceValue',
+  'applyImported',
   'deleteSource',
   'countSourceExcerpts',
   'createExcerpt',
@@ -393,11 +443,14 @@ export const API_METHODS: ApiMethod[] = [
   'moveOption',
   'countOptionUses',
   'deleteOption',
+  'setOptionKey',
   'createColor',
   'updateColor',
   'listTrash',
   'restore',
   'purge',
+  'lookupDoi',
+  'saveExport',
   'dataInfo',
   'backupNow',
   'restoreBackup'

@@ -28,6 +28,7 @@ import type {
   Source,
   TrashItem,
   TrashKind,
+  ValueOrigin,
   ViewSettings
 } from '@shared/types'
 
@@ -127,14 +128,16 @@ function seedProjectConfig(projectId: string): void {
       i,
       f.hidden ?? false
     )
-    f.options?.forEach((name, j) => {
+    f.options?.forEach((opt, j) => {
+      const o = typeof opt === 'string' ? { name: opt, tkey: null } : opt
       run(
-        'INSERT INTO options (id, project_id, list_key, name, position) VALUES (?, ?, ?, ?, ?)',
+        'INSERT INTO options (id, project_id, list_key, name, position, tkey) VALUES (?, ?, ?, ?, ?, ?)',
         uid(),
         projectId,
         fieldId,
-        name,
-        j
+        o.name,
+        j,
+        o.tkey
       )
     })
   })
@@ -150,7 +153,10 @@ function seedProjectConfig(projectId: string): void {
   })
 }
 
-type RepoApi = Omit<ApiSpec, 'dataInfo' | 'backupNow' | 'restoreBackup' | 'pickPdf' | 'attachPdf' | 'createSourceFromPdf' | 'readPdf'>
+type RepoApi = Omit<
+  ApiSpec,
+  'dataInfo' | 'backupNow' | 'restoreBackup' | 'pickPdf' | 'attachPdf' | 'createSourceFromPdf' | 'readPdf' | 'lookupDoi' | 'saveExport'
+>
 
 export const repo: RepoApi = {
   listProjects(): Project[] {
@@ -197,7 +203,7 @@ export const repo: RepoApi = {
       projectId
     ).map((f) => ({ ...f, hidden: !!f.hidden }))
     const options = all<OptionItem>(
-      'SELECT id, list_key, name, position FROM options WHERE project_id = ? AND deleted_at IS NULL ORDER BY list_key, position',
+      'SELECT id, list_key, name, position, tkey FROM options WHERE project_id = ? AND deleted_at IS NULL ORDER BY list_key, position',
       projectId
     )
 
@@ -206,14 +212,17 @@ export const repo: RepoApi = {
       projectId
     )
     const sourceMap = new Map<string, Source>()
-    for (const s of sourceRows) sourceMap.set(s.id, { id: s.id, created_at: s.created_at, values: {} })
-    for (const v of all<{ source_id: string; field_id: string; value_json: string }>(
-      `SELECT sv.source_id, sv.field_id, sv.value_json FROM source_values sv
+    for (const s of sourceRows) sourceMap.set(s.id, { id: s.id, created_at: s.created_at, values: {}, origins: {} })
+    for (const v of all<{ source_id: string; field_id: string; value_json: string; origin: string }>(
+      `SELECT sv.source_id, sv.field_id, sv.value_json, sv.origin FROM source_values sv
        JOIN sources s ON s.id = sv.source_id WHERE s.project_id = ? AND s.deleted_at IS NULL`,
       projectId
     )) {
       const src = sourceMap.get(v.source_id)
-      if (src) src.values[v.field_id] = JSON.parse(v.value_json) as FieldValue
+      if (src) {
+        src.values[v.field_id] = JSON.parse(v.value_json) as FieldValue
+        if (v.origin !== 'manual') src.origins[v.field_id] = v.origin as ValueOrigin
+      }
     }
 
     type ExRow = Omit<Excerpt, 'is_manual' | 'category_ids' | 'primary_category_id' | 'values' | 'anchor'> & {
@@ -301,7 +310,7 @@ export const repo: RepoApi = {
     const t = now()
     run('INSERT INTO sources (id, project_id, created_at, updated_at) VALUES (?, ?, ?, ?)', id, projectId, t, t)
     touchProject(projectId)
-    return { id, created_at: t, values: {} }
+    return { id, created_at: t, values: {}, origins: {} }
   },
 
   setSourceValue(sourceId: string, fieldId: string, value: FieldValue): void {
@@ -316,6 +325,27 @@ export const repo: RepoApi = {
           sourceId,
           fieldId,
           JSON.stringify(value),
+          t
+        )
+      }
+      run('UPDATE sources SET updated_at = ? WHERE id = ?', t, sourceId)
+      touchProject(projectOfSource(sourceId))
+    })
+  },
+
+  /** Grava dados importados (DOI, metadados do PDF), marcados como importados. A escolha do que gravar é da usuária. */
+  applyImported(sourceId: string, entries: { fieldId: string; value: FieldValue }[], origin: ValueOrigin): void {
+    tx(() => {
+      const t = now()
+      for (const e of entries) {
+        if (e.value === null || e.value === '') continue
+        run(
+          `INSERT INTO source_values (source_id, field_id, value_json, origin, updated_at) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(source_id, field_id) DO UPDATE SET value_json = excluded.value_json, origin = excluded.origin, updated_at = excluded.updated_at`,
+          sourceId,
+          e.fieldId,
+          JSON.stringify(e.value),
+          origin,
           t
         )
       }
@@ -637,7 +667,11 @@ export const repo: RepoApi = {
       name.trim() || 'Nova opção',
       position
     )
-    return { id, list_key: listKey, name, position }
+    return { id, list_key: listKey, name, position, tkey: null }
+  },
+
+  setOptionKey(id: string, tkey: string | null): void {
+    run('UPDATE options SET tkey = ? WHERE id = ?', tkey, id)
   },
 
   renameOption(id: string, name: string): void {
@@ -849,6 +883,8 @@ function loadSampleData(projectId: string): void {
       authors: [{ family: 'Costa', given: 'Ana' }],
       journal: 'Revista Fictícia de Relações Internacionais',
       date: { y: 2026, m: 7 },
+      type: 'Artigo científico on-line',
+      extra: { place: 'São Paulo', volume: '12', issue: '3', pages: '45-67', link: 'https://exemplo.org/artigos/ia-poder-estatal' } as Record<string, string>,
       status: 'Fichado',
       q1: 'Sim',
       q1text: 'Trata a IA como multiplicador de capacidades estatais.',
@@ -865,8 +901,10 @@ function loadSampleData(projectId: string): void {
         { family: 'Lima', given: 'Bruno' },
         { family: 'Souza', given: 'Carla' }
       ],
-      journal: 'Cadernos Fictícios de Estratégia',
+      journal: '',
       date: { y: 2026 },
+      type: 'Livro',
+      extra: { place: 'Rio de Janeiro', publisher: 'Editora Fictícia', edition: '2' } as Record<string, string>,
       status: 'Lido',
       q1: 'Não',
       q1text: '',
@@ -881,6 +919,8 @@ function loadSampleData(projectId: string): void {
       authors: [{ family: 'Brasil. Ministério Fictício da Ciência', given: '', org: true }],
       journal: '',
       date: { y: 2025, m: 3 },
+      type: 'Documento oficial on-line',
+      extra: { place: 'Brasília', link: 'https://exemplo.gov/governanca-ia' } as Record<string, string>,
       status: 'Ler',
       q1: null,
       q1text: '',
@@ -897,7 +937,8 @@ function loadSampleData(projectId: string): void {
     if (a.journal) set(sid, byRole('journal'), a.journal)
     set(sid, byRole('pub_date'), a.date)
     set(sid, byRole('access_date'), { y: 2026, m: 12, d: 5 })
-    set(sid, byRole('source_type'), optionId(byRole('source_type'), a.journal ? 'Artigo científico on-line' : 'Documento oficial on-line'))
+    set(sid, byRole('source_type'), optionId(byRole('source_type'), a.type))
+    for (const [role, value] of Object.entries(a.extra)) set(sid, byRole(role), value)
     set(sid, byRole('read_status'), optionId(byRole('read_status'), a.status))
     if (a.q1) set(sid, byName('Descreve papel da IA como instrumento de poder?'), a.q1)
     if (a.q1text) set(sid, byName('Se sim, como?'), a.q1text)
