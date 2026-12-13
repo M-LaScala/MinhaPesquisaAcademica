@@ -5,7 +5,8 @@ Requisitos em `docs/01-conhecimento-requisitos.md`; arquitetura em `docs/02-anal
 
 ## Como rodar
 
-Requer Node.js 22 ou mais recente.
+Requer Node.js 22 ou mais recente e **npm 11.21 ou mais recente** (`npm install -g npm@latest`).
+Versões antigas do npm (ex.: 11.6) tiram entradas do `package-lock.json`, e aí o build dos instaladores no GitHub falha no `npm ci`.
 
 ```bash
 npm install          # uma vez

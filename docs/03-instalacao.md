@@ -39,12 +39,11 @@ O Windows só gera o instalador do Windows; o `.dmg` precisa de um Mac. Por isso
 - **Conferir o app empacotado:** defina `MP_EXE` com o caminho do executável e rode `node scripts/verificar.mjs`, por exemplo no PowerShell: `$env:MP_EXE="dist\win-unpacked\Minha Pesquisa.exe"; node scripts/verificar.mjs`.
 - **Ícone:** `build/icon.svg` é o desenho. `npm run icone` gera `build/icon.png`, e o electron-builder converte para `.icns` e `.ico`.
 
-### Repositório privado
+### Onde a pessoa usuária baixa
 
-Num repositório privado, só quem tem acesso ao repositório consegue baixar das Releases. Para a pessoa usuária baixar:
-- adicione a conta GitHub dela como colaboradora (Settings > Collaborators), **ou**
-- baixe os instaladores e envie por Google Drive ou e-mail, **ou**
-- torne o repositório público. O código fica visível, mas os dados de pesquisa nunca vão para o repositório.
+O repositório é **público**: qualquer pessoa com o link baixa os instaladores na página **Releases**, sem conta no GitHub.
+Os dados de pesquisa nunca vão para o repositório; ficam só no computador de quem usa.
+Se o repositório virar privado, só quem tiver acesso consegue baixar. Nesse caso, adicione a pessoa como colaboradora ou envie os instaladores por Google Drive ou e-mail.
 
 ### Sem certificados (situação atual) × com certificados
 
