@@ -14,7 +14,8 @@
     "dist:mac": "electron-vite build && electron-builder --mac",
     "dist:win": "electron-vite build && electron-builder --win",
     "verificar": "electron-vite build && node scripts/verificar.mjs",
-    "desempenho": "electron-vite build && node scripts/desempenho.mjs"
+    "desempenho": "electron-vite build && node scripts/desempenho.mjs",
+    "icone": "electron scripts/gerar-icone.cjs"
   },
   "build": {
     "appId": "app.minhapesquisa.desktop",
@@ -24,7 +25,11 @@
     },
     "files": [
       "out/**/*",
-      "!node_modules/@tesseract.js-data/*/4.0.0/**"
+      "!node_modules/@tesseract.js-data/*/4.0.0/**",
+      "!node_modules/tesseract.js-core/*.wasm.js",
+      "!node_modules/exceljs/dist/**",
+      "!node_modules/docx/dist/*.{iife.js,umd.cjs,mjs,d.ts,d.cts}",
+      "!**/*.{map,md,ts}"
     ],
     "asarUnpack": [
       "node_modules/tesseract.js/**",
@@ -41,15 +46,42 @@
             "x64"
           ]
         }
-      ]
+      ],
+      "identity": "-",
+      "hardenedRuntime": false
     },
     "win": {
-      "target": "nsis"
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "artifactName": "MinhaPesquisa-${version}-${os}-${arch}.${ext}",
+    "dmg": {
+      "title": "Minha Pesquisa ${version}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Minha Pesquisa",
+      "deleteAppDataOnUninstall": false
     }
   },
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",
     "@tesseract.js-data/por": "^1.0.0",
+    "adm-zip": "^0.6.1",
+    "docx": "^9.16.2",
+    "exceljs": "^4.4.0",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
     "@tiptap/extension-highlight": "^3.35.2",
     "@tiptap/extension-table": "^3.35.2",
     "@tiptap/extension-text-align": "^3.35.2",
@@ -57,16 +89,6 @@
     "@tiptap/pm": "^3.35.2",
     "@tiptap/react": "^3.35.2",
     "@tiptap/starter-kit": "^3.35.2",
-    "adm-zip": "^0.6.1",
-    "docx": "^9.16.2",
-    "exceljs": "^4.4.0",
-    "pdfjs-dist": "^6.5.438",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "tesseract.js": "^7.0.0",
-    "zustand": "^5.1.0"
-  },
-  "devDependencies": {
     "@types/adm-zip": "^0.5.8",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
@@ -76,9 +98,14 @@
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
     "playwright-core": "^1.66.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
-    "vitest": "^5.1.2"
-  }
+    "vitest": "^5.1.2",
+    "zustand": "^5.1.0"
+  },
+  "author": "Minha Pesquisa"
 }

@@ -26,7 +26,14 @@ function langDir(): string {
 
 function worker(): Promise<Worker> {
   if (!workerP) {
-    workerP = createWorker('por+eng', OEM.LSTM_ONLY, { langPath: langDir(), cacheMethod: 'none', gzip: true }).catch((err) => {
+    workerP = createWorker('por+eng', OEM.LSTM_ONLY, {
+      langPath: langDir(),
+      cacheMethod: 'none',
+      gzip: true,
+      // Sem isto, um erro do OCR vira "Uncaught Exception" e o app mostra a janela de erro do sistema.
+      // Com ele, o erro só rejeita a tarefa e o leitor mostra o aviso.
+      errorHandler: (err: unknown) => console.error('[ocr]', err)
+    }).catch((err) => {
       workerP = null
       throw err
     })

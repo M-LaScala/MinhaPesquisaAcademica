@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a9161"/>
+      <stop offset="1" stop-color="#1a6842"/>
+    </linearGradient>
+  </defs>
+  <!-- Quadrado arredondado com a margem que o macOS espera (824 px dentro de 1024). -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <!-- Folha de artigo -->
+  <path d="M330 250 h270 l120 120 v400 a30 30 0 0 1 -30 30 h-360 a30 30 0 0 1 -30 -30 v-490 a30 30 0 0 1 30 -30 z" fill="#ffffff"/>
+  <path d="M600 250 v90 a30 30 0 0 0 30 30 h90 z" fill="#cfe6d8"/>
+  <!-- Linhas de texto, uma destacada -->
+  <rect x="360" y="420" width="280" height="26" rx="13" fill="#c9d6cf"/>
+  <rect x="345" y="478" width="320" height="56" rx="12" fill="#ffd54a"/>
+  <rect x="360" y="493" width="290" height="26" rx="13" fill="#7a6a2a" opacity="0.55"/>
+  <rect x="360" y="566" width="300" height="26" rx="13" fill="#c9d6cf"/>
+  <rect x="360" y="624" width="220" height="26" rx="13" fill="#c9d6cf"/>
+  <rect x="360" y="682" width="260" height="26" rx="13" fill="#c9d6cf"/>
+</svg>

@@ -35,8 +35,8 @@ const env = { ...process.env, MP_USER_DATA: userData, MP_TEST_PICK_PDF: pdfPath,
 
 const errors = []
 const app = await electron.launch({
-  executablePath: require('electron'),
-  args: [root],
+  executablePath: process.env.MP_EXE ?? require('electron'),
+  args: process.env.MP_EXE ? [] : [root],
   env
 })
 const win = await app.firstWindow()
@@ -441,8 +441,9 @@ try {
   // 9) Persistência: fechar e reabrir
   await app.close()
   const app2 = await electron.launch({
-    executablePath: require('electron'),
-    args: [root],
+    // MP_EXE: testa o app já empacotado (ex.: dist/win-unpacked/Minha Pesquisa.exe).
+    executablePath: process.env.MP_EXE ?? require('electron'),
+    args: process.env.MP_EXE ? [] : [root],
     env
   })
   const win2 = await app2.firstWindow()

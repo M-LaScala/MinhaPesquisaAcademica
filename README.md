@@ -15,8 +15,12 @@ npm start            # abre a versão compilada
 npm test             # testes do formatador ABNT, citação e Crossref
 npm run verificar    # compila, percorre os fluxos principais com dados temporários e salva screenshots em out/screenshots
 npm run desempenho   # teste de capacidade: 100 PDFs de 15 páginas e 1.500 trechos (resultado em out/desempenho.json)
-npm run dist:mac     # gera o .dmg (precisa ser executado num Mac)
+npm run dist:win     # gera o instalador do Windows em dist/
+npm run dist:mac     # gera o .dmg (precisa ser executado num Mac; no GitHub Actions isso é automático)
 ```
+
+Instaladores para quem não é técnico (Mac e Windows), como publicar uma versão e o que muda com certificados:
+`docs/03-instalacao.md`.
 
 Na primeira abertura é criado o projeto "Exemplo — IA e equilíbrio de poder (dados fictícios)".
 
