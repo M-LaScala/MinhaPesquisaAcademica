@@ -237,6 +237,27 @@ const MIGRATIONS: string[] = [
   INSERT INTO field_defs (id, project_id, level, name, type, role, position, hidden)
     SELECT lower(hex(randomblob(16))), project_id, 'source', 'Descrição física (ex.: 250 p.; 1 vídeo (12 min))', 'text', 'extent', pos + 3, 1 FROM _anchor;
   DROP TABLE _anchor;
+  `,
+  /* v4: rascunhos e versões de rascunho */ `
+  CREATE TABLE drafts (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    content_json TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+  );
+  CREATE INDEX idx_drafts_project ON drafts(project_id, position);
+  CREATE TABLE draft_versions (
+    id TEXT PRIMARY KEY,
+    draft_id TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE,
+    content_json TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT 'auto',
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_draft_versions ON draft_versions(draft_id, created_at);
   `
 ]
 

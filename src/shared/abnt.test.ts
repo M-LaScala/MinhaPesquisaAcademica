@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatReference, type BiblioData } from './abnt'
+import { citeText, formatReference, type BiblioData } from './abnt'
 
 const ref = (d: BiblioData, t: Parameters<typeof formatReference>[1]) => formatReference(d, t)
 const bold = (d: BiblioData, t: Parameters<typeof formatReference>[1]) =>
@@ -172,5 +172,19 @@ describe('referência ABNT por tipo de fonte', () => {
   it('título terminado em interrogação não ganha ponto extra', () => {
     const r = ref({ authors: [{ family: 'A', given: 'B' }], title: 'Por que a IA importa?', journal: 'J', pub_date: { y: 2020 } }, 'artigo_impresso')
     expect(r.text).toBe('A, B. Por que a IA importa? J, 2020.')
+  })
+})
+
+describe('citação autor-data', () => {
+  it('um, dois e quatro ou mais autores', () => {
+    expect(citeText({ authors: [{ family: 'Costa', given: 'Ana' }], pub_date: { y: 2026 } }, '4')).toBe('COSTA, 2026, p. 4')
+    expect(citeText({ authors: [{ family: 'Lima', given: 'B' }, { family: 'Souza', given: 'C' }], pub_date: { y: 2026 } })).toBe('LIMA; SOUZA, 2026')
+    expect(
+      citeText({ authors: ['A', 'B', 'C', 'D'].map((f) => ({ family: f, given: 'X' })), pub_date: { y: 2020 } }, 'p. 3-4')
+    ).toBe('A et al., 2020, p. 3-4')
+  })
+  it('entidade, sem autoria e sem data', () => {
+    expect(citeText({ authors: [{ family: 'Brasil. Ministério da Ciência', given: '', org: true }], pub_date: { y: 2025 } })).toBe('BRASIL, 2025')
+    expect(citeText({ title: 'Inteligência artificial hoje' })).toBe('INTELIGÊNCIA..., [s. d.]')
   })
 })

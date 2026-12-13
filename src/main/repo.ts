@@ -29,6 +29,9 @@ import type {
   TrashItem,
   TrashKind,
   ValueOrigin,
+  Draft,
+  DraftMeta,
+  DraftVersion,
   ViewSettings
 } from '@shared/types'
 
@@ -155,7 +158,17 @@ function seedProjectConfig(projectId: string): void {
 
 type RepoApi = Omit<
   ApiSpec,
-  'dataInfo' | 'backupNow' | 'restoreBackup' | 'pickPdf' | 'attachPdf' | 'createSourceFromPdf' | 'readPdf' | 'lookupDoi' | 'saveExport'
+  | 'dataInfo'
+  | 'backupNow'
+  | 'restoreBackup'
+  | 'pickPdf'
+  | 'attachPdf'
+  | 'createSourceFromPdf'
+  | 'readPdf'
+  | 'lookupDoi'
+  | 'saveExport'
+  | 'exportDraftDocx'
+  | 'exportDraftPdf'
 >
 
 export const repo: RepoApi = {
@@ -286,7 +299,13 @@ export const repo: RepoApi = {
       projectId
     ).map(({ anchor_json, ...h }) => ({ ...h, anchor: JSON.parse(anchor_json) as Anchor }))
 
+    const drafts = all<DraftMeta>(
+      'SELECT id, name, position, updated_at FROM drafts WHERE project_id = ? AND deleted_at IS NULL ORDER BY position',
+      projectId
+    )
+
     return {
+      drafts,
       project: toProject(p),
       colors,
       categories,
@@ -695,6 +714,92 @@ export const repo: RepoApi = {
     run('UPDATE options SET deleted_at = ? WHERE id = ?', now(), id)
   },
 
+  // -------------------------------------------------------------- Rascunhos
+
+  createDraft(projectId: string, name: string): DraftMeta {
+    const id = uid()
+    const t = now()
+    const position = nextPosition('drafts', 'project_id = ?', projectId)
+    const clean = name.trim() || 'Novo rascunho'
+    run(
+      'INSERT INTO drafts (id, project_id, name, content_json, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      id,
+      projectId,
+      clean,
+      JSON.stringify(EMPTY_DOC),
+      position,
+      t,
+      t
+    )
+    touchProject(projectId)
+    return { id, name: clean, position, updated_at: t }
+  },
+
+  getDraft(id: string): Draft {
+    const r = get<DraftMeta & { content_json: string }>(
+      'SELECT id, name, position, updated_at, content_json FROM drafts WHERE id = ? AND deleted_at IS NULL',
+      id
+    )
+    if (!r) throw new Error('Rascunho não encontrado (pode estar na lixeira).')
+    const { content_json, ...meta } = r
+    return { ...meta, content: JSON.parse(content_json) }
+  },
+
+  renameDraft(id: string, name: string): void {
+    run('UPDATE drafts SET name = ? WHERE id = ?', name.trim() || 'Sem nome', id)
+  },
+
+  moveDraft(id: string, direction: -1 | 1): void {
+    const r = get<{ project_id: string }>('SELECT project_id FROM drafts WHERE id = ?', id)
+    if (r) swapPosition('drafts', id, direction, 'project_id = ?', [r.project_id])
+  },
+
+  saveDraft(id: string, content: unknown): void {
+    tx(() => {
+      const cur = get<{ content_json: string; project_id: string }>('SELECT content_json, project_id FROM drafts WHERE id = ? AND deleted_at IS NULL', id)
+      if (!cur) throw new Error('Rascunho não encontrado (pode estar na lixeira).')
+      const json = JSON.stringify(content)
+      if (json === cur.content_json) return
+      const t = now()
+      const last = get<{ created_at: string }>('SELECT created_at FROM draft_versions WHERE draft_id = ? ORDER BY created_at DESC LIMIT 1', id)
+      if (!last || Date.now() - Date.parse(last.created_at) > 10 * 60_000) {
+        run('INSERT INTO draft_versions (id, draft_id, content_json, reason, created_at) VALUES (?, ?, ?, ?, ?)', uid(), id, cur.content_json, 'auto', t)
+      }
+      run('UPDATE drafts SET content_json = ?, updated_at = ? WHERE id = ?', json, t, id)
+      touchProject(cur.project_id)
+    })
+  },
+
+  deleteDraft(id: string): void {
+    run('UPDATE drafts SET deleted_at = ? WHERE id = ?', now(), id)
+  },
+
+  listDraftVersions(id: string): DraftVersion[] {
+    return all<{ id: string; reason: DraftVersion['reason']; created_at: string; content_json: string }>(
+      'SELECT id, reason, created_at, content_json FROM draft_versions WHERE draft_id = ? ORDER BY created_at DESC LIMIT 100',
+      id
+    ).map((v) => ({ id: v.id, reason: v.reason, created_at: v.created_at, preview: docPreview(JSON.parse(v.content_json)) }))
+  },
+
+  restoreDraftVersion(versionId: string): Draft {
+    return tx(() => {
+      const v = get<{ draft_id: string; content_json: string }>('SELECT draft_id, content_json FROM draft_versions WHERE id = ?', versionId)
+      if (!v) throw new Error('Versão não encontrada.')
+      const cur = get<{ content_json: string }>('SELECT content_json FROM drafts WHERE id = ?', v.draft_id)!
+      const t = now()
+      run(
+        'INSERT INTO draft_versions (id, draft_id, content_json, reason, created_at) VALUES (?, ?, ?, ?, ?)',
+        uid(),
+        v.draft_id,
+        cur.content_json,
+        'antes-de-restaurar',
+        t
+      )
+      run('UPDATE drafts SET content_json = ?, updated_at = ? WHERE id = ?', v.content_json, t, v.draft_id)
+      return repo.getDraft(v.draft_id)
+    })
+  },
+
   // -------------------------------------------------------------- Cores
 
   createColor(projectId: string, name: string, hex: string): Color {
@@ -790,6 +895,18 @@ export const repo: RepoApi = {
       )) {
         items.push({ kind: 'option', id: o.id, label: o.name, detail: 'Opção de menu', deleted_at: o.deleted_at })
       }
+      for (const d of all<{ id: string; name: string; deleted_at: string; content_json: string }>(
+        'SELECT id, name, deleted_at, content_json FROM drafts WHERE project_id = ? AND deleted_at IS NOT NULL',
+        projectId
+      )) {
+        items.push({
+          kind: 'draft',
+          id: d.id,
+          label: d.name,
+          detail: `Rascunho · ${docPreview(JSON.parse(d.content_json), 70)}`,
+          deleted_at: d.deleted_at
+        })
+      }
     }
     return items.sort((a, b) => b.deleted_at.localeCompare(a.deleted_at))
   },
@@ -820,6 +937,22 @@ export const repo: RepoApi = {
   }
 }
 
+const EMPTY_DOC = { type: 'doc', content: [{ type: 'paragraph' }] }
+
+/** Começo do texto de um documento do editor (para listar versões e a lixeira). */
+function docPreview(doc: unknown, max = 140): string {
+  const parts: string[] = []
+  const walk = (n: { type?: string; text?: string; attrs?: { text?: string }; content?: unknown[] }): void => {
+    if (parts.join(' ').length > max) return
+    if (n.text) parts.push(n.text)
+    if (n.type === 'citation' && n.attrs?.text) parts.push(`“${n.attrs.text}”`)
+    n.content?.forEach((c) => walk(c as typeof n))
+  }
+  walk(doc as Parameters<typeof walk>[0])
+  const s = parts.join(' ').replace(/\s+/g, ' ').trim()
+  return s.length > max ? s.slice(0, max) + '…' : s || '(vazio)'
+}
+
 const TRASH_TABLE: Record<TrashKind, string> = {
   project: 'projects',
   source: 'sources',
@@ -827,7 +960,8 @@ const TRASH_TABLE: Record<TrashKind, string> = {
   category: 'categories',
   field: 'field_defs',
   option: 'options',
-  highlight: 'highlights'
+  highlight: 'highlights',
+  draft: 'drafts'
 }
 
 /** Ordem do artigo: página, depois posição vertical e horizontal do início do trecho. */

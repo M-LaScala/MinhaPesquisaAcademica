@@ -11,10 +11,11 @@ import type {
   ViewSettings
 } from '@shared/types'
 import { cleanError } from './util'
+import { loadWorkspace, panelFor, saveWorkspace, updatePanel, visiblePanels, type Area, type Workspace } from './workspace'
 
 export const api = window.api
 
-export type Area = 'projects' | 'library' | 'reader' | 'review' | 'themes' | 'drafts' | 'settings'
+export type { Area } from './workspace'
 
 export interface DialogButton {
   label: string
@@ -38,6 +39,7 @@ interface ConfirmRequest {
 }
 
 export interface ReaderTarget {
+  fileId: string
   excerptId: string
   nonce: number
 }
@@ -46,7 +48,16 @@ interface State {
   projects: Project[]
   projectId: string | null
   data: ProjectData | null
+  /** Área do painel em foco (é o que o menu lateral destaca). */
   area: Area
+  /** Telas de página inteira (fora dos painéis): Projetos e Configurações. */
+  page: 'projects' | 'settings' | null
+  workspace: Workspace
+  setWorkspace(w: Workspace): void
+  focusPanel(id: string): void
+  setPanelArea(id: string, area: Area): void
+  setPanelFile(id: string, fileId: string | null): void
+  openDraft(draftId: string, panelId?: string): void
   focusSourceId: string | null
   /** Trecho a destacar na tabela (por exemplo, logo depois de criado no leitor). */
   focusExcerptId: string | null
@@ -60,7 +71,6 @@ interface State {
   dialog: DialogRequest | null
   toast: string | null
 
-  readerFileId: string | null
   readerTarget: ReaderTarget | null
 
   /** Filtros da revisão (valem para a tabela e para a exportação do resultado filtrado). */
@@ -98,7 +108,30 @@ export const useStore = create<State>((set, get) => ({
   projects: [],
   projectId: null,
   data: null,
-  area: 'review',
+  area: loadWorkspace().panels.find((p) => p.id === loadWorkspace().focused)?.area ?? 'review',
+  page: null,
+  workspace: loadWorkspace(),
+  setWorkspace(w) {
+    saveWorkspace(w)
+    const focused = w.panels.find((p) => p.id === w.focused) ?? w.panels[0]
+    set({ workspace: w, area: get().page ?? focused.area })
+  },
+  focusPanel(id) {
+    const w = get().workspace
+    if (w.focused !== id) get().setWorkspace({ ...w, focused: id })
+  },
+  setPanelArea(id, area) {
+    get().setWorkspace({ ...updatePanel(get().workspace, id, { area }), focused: id })
+  },
+  setPanelFile(id, fileId) {
+    get().setWorkspace(updatePanel(get().workspace, id, { fileId }))
+  },
+  openDraft(draftId, panelId) {
+    set({ page: null })
+    const w = get().workspace
+    const panel = panelId ? w.panels.find((p) => p.id === panelId)! : panelFor(w, 'drafts')
+    get().setWorkspace({ ...updatePanel(w, panel.id, { area: 'drafts', draftId }), focused: panel.id })
+  },
   focusSourceId: null,
   focusExcerptId: null,
   loadError: null,
@@ -107,7 +140,6 @@ export const useStore = create<State>((set, get) => ({
   failedOps: [],
   dialog: null,
   toast: null,
-  readerFileId: null,
   readerTarget: null,
   filters: EMPTY_FILTERS,
   setFilters(patch) {
@@ -124,18 +156,26 @@ export const useStore = create<State>((set, get) => ({
       const last = localStorage.getItem(LAST_PROJECT_KEY)
       const pick = projects.find((p) => p.id === last) ?? projects[0]
       if (pick) await get().selectProject(pick.id)
-      else set({ area: 'projects' })
+      else get().setArea('projects')
     } catch (err) {
       set({ loadError: cleanError(err) })
     }
   },
 
   setArea(area) {
-    set({ area })
+    if (area === 'projects' || area === 'settings') {
+      set({ page: area, area })
+      return
+    }
+    set({ page: null })
+    const w = get().workspace
+    const panel = panelFor(w, area)
+    get().setWorkspace({ ...updatePanel(w, panel.id, { area }), focused: panel.id })
   },
 
   openSourceInReview(sourceId) {
-    set({ area: 'review', focusSourceId: sourceId })
+    get().setArea('review')
+    set({ focusSourceId: sourceId })
   },
 
   clearFocus() {
@@ -145,8 +185,12 @@ export const useStore = create<State>((set, get) => ({
   async selectProject(id) {
     const data = await api.getProjectData(id)
     localStorage.setItem(LAST_PROJECT_KEY, id)
-    const changed = get().projectId !== id
-    set({ projectId: id, data, loadError: null, ...(changed ? { readerFileId: null, readerTarget: null, filters: EMPTY_FILTERS } : {}) })
+    const changed = get().projectId !== id && get().projectId !== null
+    if (changed) {
+      const w = get().workspace
+      get().setWorkspace({ ...w, panels: w.panels.map((p) => ({ ...p, fileId: null, draftId: null })) })
+    }
+    set({ projectId: id, data, loadError: null, ...(changed ? { readerTarget: null, filters: EMPTY_FILTERS } : {}) })
   },
 
   async reload() {
@@ -208,11 +252,17 @@ export const useStore = create<State>((set, get) => ({
   },
 
   openInReader(fileId, excerptId) {
-    set({
-      area: 'reader',
-      readerFileId: fileId,
-      readerTarget: excerptId ? { excerptId, nonce: Date.now() } : null
-    })
+    set({ page: null })
+    const w = get().workspace
+    const vis = visiblePanels(w)
+    // Prefere um painel de leitura que já mostra este PDF; depois qualquer painel de leitura visível.
+    const panel =
+      vis.find((p) => p.area === 'reader' && p.fileId === fileId) ??
+      vis.find((p) => p.area === 'reader' && p.id === w.focused) ??
+      vis.find((p) => p.area === 'reader') ??
+      panelFor(w, 'reader')
+    get().setWorkspace({ ...updatePanel(w, panel.id, { area: 'reader', fileId }), focused: panel.id })
+    set({ readerTarget: excerptId ? { fileId, excerptId, nonce: Date.now() } : null })
   },
 
   showToast(msg) {

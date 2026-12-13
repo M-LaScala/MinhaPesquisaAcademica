@@ -22,6 +22,7 @@ interface Props {
   files: SourceFile[]
   onSelectFile: (id: string) => void
   showTable: boolean
+  canShowTable?: boolean
   onToggleTable: () => void
 }
 
@@ -109,9 +110,10 @@ export function PdfViewer(props: Props): ReactNode {
   useEffect(() => {
     const el = scrollRef.current
     if (!el) return
-    const ro = new ResizeObserver(() => setContainerW(el.clientWidth))
+    // Largura 0 = painel escondido: mantém o zoom anterior.
+    const ro = new ResizeObserver(() => el.clientWidth > 0 && setContainerW(el.clientWidth))
     ro.observe(el)
-    setContainerW(el.clientWidth)
+    if (el.clientWidth > 0) setContainerW(el.clientWidth)
     return () => ro.disconnect()
   }, [])
 
@@ -162,14 +164,30 @@ export function PdfViewer(props: Props): ReactNode {
   useEffect(() => {
     if (!doc || !baseSize || initialScrollFor.current === file.id) return
     initialScrollFor.current = file.id
-    if (!target && file.last_page && file.last_page > 1) {
+    if ((!target || target.fileId !== file.id) && file.last_page && file.last_page > 1) {
       requestAnimationFrame(() => scrollToPage(Math.min(file.last_page!, doc.numPages)))
     }
   }, [doc, baseSize, file.id, file.last_page, target, scrollToPage])
 
+  // Painel que volta a aparecer (layout trocado ou outro painel des-maximizado): retoma a posição.
+  const wasHidden = useRef(false)
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === 0) wasHidden.current = true
+      else if (wasHidden.current) {
+        wasHidden.current = false
+        requestAnimationFrame(() => scrollToPage(posRef.current.page, posRef.current.frac))
+      }
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [scrollToPage])
+
   // ---- Ir até um trecho (vindo da tabela)
   useEffect(() => {
-    if (!target || !doc || !baseSize) return
+    if (!target || !doc || !baseSize || target.fileId !== file.id) return
     const ex = data.excerpts.find((e) => e.id === target.excerptId)
     useStore.setState({ readerTarget: null })
     if (!ex) return
@@ -447,9 +465,11 @@ export function PdfViewer(props: Props): ReactNode {
           ▭ Marcar área
         </button>
         <span className="spacer" />
-        <button className={`btn small ${props.showTable ? 'active' : ''}`} onClick={props.onToggleTable}>
-          <Icon name="review" size={14} /> Tabela ao lado
-        </button>
+        {props.canShowTable !== false && (
+          <button className={`btn small ${props.showTable ? 'active' : ''}`} onClick={props.onToggleTable}>
+            <Icon name="review" size={14} /> Tabela ao lado
+          </button>
+        )}
       </div>
 
       {file.has_text === false && (

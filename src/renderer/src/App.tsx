@@ -1,20 +1,17 @@
 import { useEffect, type ReactNode } from 'react'
 import { useStore, type Area } from './store'
-import { DialogHost, Icon, Placeholder, SaveIndicator, Toast } from './components/common'
-import { ReviewView } from './views/ReviewView'
-import { LibraryView } from './views/LibraryView'
+import { DialogHost, Icon, SaveIndicator, Toast } from './components/common'
 import { ProjectsView } from './views/ProjectsView'
 import { SettingsView } from './views/SettingsView'
-import { ReaderView } from './views/ReaderView'
-import { ThemesView } from './views/ThemesView'
+import { LayoutPicker, Workspace } from './components/Workspace'
 
-const NAV: { id: Area; label: string; icon: string; stage?: string }[] = [
+const NAV: { id: Area; label: string; icon: string }[] = [
   { id: 'projects', label: 'Projetos', icon: 'projects' },
   { id: 'library', label: 'Biblioteca', icon: 'library' },
   { id: 'reader', label: 'Leitura', icon: 'reader' },
   { id: 'review', label: 'Revisão de literatura', icon: 'review' },
   { id: 'themes', label: 'Trechos por tema', icon: 'themes' },
-  { id: 'drafts', label: 'Rascunhos', icon: 'drafts', stage: 'etapa 4' }
+  { id: 'drafts', label: 'Rascunhos', icon: 'drafts' }
 ]
 
 export function App(): ReactNode {
@@ -26,34 +23,18 @@ export function App(): ReactNode {
   const data = useStore((s) => s.data)
   const selectProject = useStore((s) => s.selectProject)
   const loadError = useStore((s) => s.loadError)
+  const page = useStore((s) => s.page)
+  const multi = useStore((s) => s.workspace.layout !== 'single')
 
   useEffect(() => {
     void init()
   }, [init])
 
-  const needsProject = area !== 'projects'
-  let content: ReactNode
-  if (loadError) content = <div className="placeholder"><h1>Não foi possível abrir os dados</h1><p>{loadError}</p></div>
-  else if (needsProject && !data) content = <ProjectsView />
-  else if (area === 'projects') content = <ProjectsView />
-  else if (area === 'library') content = <LibraryView />
-  else if (area === 'review') content = <ReviewView />
-  else if (area === 'settings') content = <SettingsView />
-  else if (area === 'reader') content = <ReaderView />
-  else if (area === 'themes') content = <ThemesView />
-  else
-    content = (
-      <Placeholder
-        title="Rascunhos"
-        stage="etapa 4"
-        items={[
-          'Vários rascunhos por projeto, com salvamento automático',
-          'Arial/Times, tamanhos, espaçamento, alinhamento, cores e tabelas',
-          'Inserir trechos com a identificação da origem',
-          'Exportar para Word (.docx) e PDF'
-        ]}
-      />
-    )
+  // A área de trabalho fica sempre montada (por baixo de Projetos/Configurações) para não perder posição nem texto.
+  let overlay: ReactNode = null
+  if (loadError) overlay = <div className="placeholder"><h1>Não foi possível abrir os dados</h1><p>{loadError}</p></div>
+  else if (page === 'projects' || !data) overlay = <ProjectsView />
+  else if (page === 'settings') overlay = <SettingsView />
 
   return (
     <div className="app">
@@ -68,7 +49,6 @@ export function App(): ReactNode {
           <button key={n.id} className={`nav-item ${area === n.id ? 'active' : ''}`} onClick={() => setArea(n.id)}>
             <Icon name={n.icon} size={18} />
             <span>{n.label}</span>
-            {n.stage && <span className="soon">{n.stage}</span>}
           </button>
         ))}
         <div className="nav-sep" />
@@ -90,9 +70,14 @@ export function App(): ReactNode {
               ))}
             </select>
           </label>
+          <span className="spacer" />
+          {data && <LayoutPicker />}
           <SaveIndicator />
         </header>
-        <main className="content">{content}</main>
+        <main className={`content ${multi && !overlay ? 'multi' : ''}`}>
+          {overlay}
+          {data && !loadError && <div className={`ws-host ${overlay ? 'hidden' : ''}`}><Workspace /></div>}
+        </main>
       </div>
       <DialogHost />
       <Toast />

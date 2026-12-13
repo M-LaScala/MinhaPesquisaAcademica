@@ -5,6 +5,7 @@ import { repo } from './repo'
 import { autoBackupIfDue, backupNow, dataInfo, ensureDirs, paths, restoreBackup } from './backup'
 import { attachPdf, createSourceFromPdf, describePdf, pickPdf, readPdf } from './files'
 import { lookupDoi, saveExport } from './external'
+import { exportDraftDocx, exportDraftPdf } from './draftExport'
 import { API_METHODS, type ApiMethod } from '@shared/types'
 
 // Permite rodar com uma pasta de dados separada (testes automatizados).
@@ -51,7 +52,9 @@ const handlers: Record<ApiMethod, (...args: never[]) => unknown> = {
   createSourceFromPdf: (projectId: string, path: string, name: string) => createSourceFromPdf(projectId, path, name),
   readPdf: (fileId: string) => readPdf(fileId),
   lookupDoi: (doi: string) => lookupDoi(doi),
-  saveExport: (file: Parameters<typeof saveExport>[1]) => saveExport(mainWindow, file)
+  saveExport: (file: Parameters<typeof saveExport>[1]) => saveExport(mainWindow, file),
+  exportDraftDocx: (name: string, content: unknown) => exportDraftDocx(mainWindow, name, content),
+  exportDraftPdf: (name: string, html: string) => exportDraftPdf(mainWindow, name, html)
 } as unknown as Record<ApiMethod, (...args: never[]) => unknown>
 
 ipcMain.handle('api', async (_e, method: ApiMethod, args: unknown[]) => {

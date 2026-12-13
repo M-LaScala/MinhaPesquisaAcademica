@@ -217,6 +217,26 @@ export interface Excerpt {
   created_at: string
 }
 
+export interface DraftMeta {
+  id: string
+  name: string
+  position: number
+  updated_at: string
+}
+
+export interface Draft extends DraftMeta {
+  /** Documento do editor (JSON do ProseMirror/TipTap). */
+  content: unknown
+}
+
+export interface DraftVersion {
+  id: string
+  reason: 'auto' | 'antes-de-restaurar' | 'manual'
+  created_at: string
+  /** Prévia do texto (começo do documento). */
+  preview: string
+}
+
 export interface ProjectData {
   project: Project
   colors: Color[]
@@ -227,9 +247,10 @@ export interface ProjectData {
   excerpts: Excerpt[]
   files: SourceFile[]
   highlights: Highlight[]
+  drafts: DraftMeta[]
 }
 
-export type TrashKind = 'project' | 'source' | 'excerpt' | 'category' | 'field' | 'option' | 'highlight'
+export type TrashKind = 'project' | 'source' | 'excerpt' | 'category' | 'field' | 'option' | 'highlight' | 'draft'
 
 export interface TrashItem {
   kind: TrashKind
@@ -391,6 +412,19 @@ export interface ApiSpec {
   restore(kind: TrashKind, id: string): void
   purge(kind: TrashKind, id: string): void
 
+  createDraft(projectId: string, name: string): DraftMeta
+  getDraft(id: string): Draft
+  renameDraft(id: string, name: string): void
+  moveDraft(id: string, direction: -1 | 1): void
+  /** Salva o conteúdo; guarda uma versão automática a cada 10 minutos de edição. */
+  saveDraft(id: string, content: unknown): void
+  deleteDraft(id: string): void
+  listDraftVersions(id: string): DraftVersion[]
+  /** Restaura uma versão (o conteúdo atual vira uma versão antes, para poder voltar). */
+  restoreDraftVersion(versionId: string): Draft
+  exportDraftDocx(name: string, content: unknown): Promise<BackupResult>
+  exportDraftPdf(name: string, html: string): Promise<BackupResult>
+
   lookupDoi(doi: string): Promise<DoiLookup>
   saveExport(file: ExportFile): Promise<BackupResult>
 
@@ -449,6 +483,16 @@ export const API_METHODS: ApiMethod[] = [
   'listTrash',
   'restore',
   'purge',
+  'createDraft',
+  'getDraft',
+  'renameDraft',
+  'moveDraft',
+  'saveDraft',
+  'deleteDraft',
+  'listDraftVersions',
+  'restoreDraftVersion',
+  'exportDraftDocx',
+  'exportDraftPdf',
   'lookupDoi',
   'saveExport',
   'dataInfo',

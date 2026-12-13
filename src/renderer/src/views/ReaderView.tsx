@@ -9,18 +9,21 @@ import { sourceShortLabel, sourceTitle } from '../util'
 const SPLIT_KEY = 'minha-pesquisa:leitor-divisao'
 const TABLE_KEY = 'minha-pesquisa:leitor-tabela'
 
-export function ReaderView(): ReactNode {
+export function ReaderView(props: { panelId: string; compact?: boolean }): ReactNode {
   const data = useStore((s) => s.data)!
-  const readerFileId = useStore((s) => s.readerFileId)
-  const openInReader = useStore((s) => s.openInReader)
-  const [showTable, setShowTable] = useState(() => localStorage.getItem(TABLE_KEY) !== '0')
+  const readerFileId = useStore((s) => s.workspace.panels.find((p) => p.id === props.panelId)?.fileId ?? null)
+  const setPanelFile = useStore((s) => s.setPanelFile)
+  const openInReader = (fileId: string): void => setPanelFile(props.panelId, fileId)
+  const [showTableSaved, setShowTable] = useState(() => localStorage.getItem(TABLE_KEY) !== '0')
+  // Em painel estreito (área de trabalho com vários painéis) a tabela ao lado fica desligada.
+  const showTable = showTableSaved && !props.compact
   const [split, setSplit] = useState(() => Number(localStorage.getItem(SPLIT_KEY)) || 0.5)
   const splitRef = useRef<HTMLDivElement>(null)
 
   const files = data.files
   const file = files.find((f) => f.id === readerFileId) ?? null
 
-  useEffect(() => localStorage.setItem(TABLE_KEY, showTable ? '1' : '0'), [showTable])
+  useEffect(() => localStorage.setItem(TABLE_KEY, showTableSaved ? '1' : '0'), [showTableSaved])
 
   const startDrag = (e: React.MouseEvent): void => {
     e.preventDefault()
@@ -104,6 +107,7 @@ export function ReaderView(): ReactNode {
         files={files}
         onSelectFile={(id) => openInReader(id)}
         showTable={showTable}
+        canShowTable={!props.compact}
         onToggleTable={() => setShowTable((v) => !v)}
       />
       {showTable && (

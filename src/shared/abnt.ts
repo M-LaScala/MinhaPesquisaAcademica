@@ -359,3 +359,25 @@ export function refTypeOf(fields: FieldDef[], options: OptionItem[], source: Sou
 export function referenceOf(fields: FieldDef[], options: OptionItem[], source: Source): Reference {
   return formatReference(biblioOf(fields, source), refTypeOf(fields, options, source))
 }
+
+// ---------------------------------------------------------------- Citação no texto (autor-data)
+
+/** Parte de autoria da citação: COSTA; LIMA; SOUZA; LIMA et al.; BRASIL; INTELIGÊNCIA... */
+export function citeAuthors(data: BiblioData): string {
+  const list = (data.authors ?? []).filter((a) => clean(a.family) || clean(a.given))
+  const one = (a: Author): string =>
+    (a.org ? clean(a.family).split(/\.\s+/)[0] : clean(a.family) || clean(a.given)).toLocaleUpperCase('pt-BR')
+  if (list.length >= 4) return `${one(list[0])} et al.`
+  if (list.length) return list.map(one).join('; ')
+  if (clean(data.jurisdiction)) return stripEnd(clean(data.jurisdiction)).toLocaleUpperCase('pt-BR')
+  if (clean(data.organ)) return stripEnd(clean(data.organ)).toLocaleUpperCase('pt-BR')
+  const first = clean(data.title).split(' ')[0]
+  return first ? `${stripEnd(first).toLocaleUpperCase('pt-BR')}...` : '[S. a.]'
+}
+
+/** Conteúdo da citação sem parênteses: "COSTA, 2026, p. 4". */
+export function citeText(data: BiblioData, page?: string): string {
+  const year = data.pub_date?.y ? String(data.pub_date.y) : '[s. d.]'
+  const p = clean(page)
+  return `${citeAuthors(data)}, ${year}${p ? `, ${/^p\.\s/.test(p) ? p : `p. ${p}`}` : ''}`
+}
