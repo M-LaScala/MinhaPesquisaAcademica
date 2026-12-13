@@ -30,11 +30,12 @@ jobs:
             arquivos: dist/*.exe
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          # Node 24 traz o npm 11, o mesmo que gerou o package-lock.json (o npm 10 do Node 22 rejeita o lockfile).
+          node-version: 24
           cache: npm
 
       - run: npm ci
@@ -47,7 +48,7 @@ jobs:
       - name: Gerar instalador
         run: npx electron-vite build && npx electron-builder ${{ matrix.alvo }} --publish never
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: instalador-${{ runner.os }}
           path: ${{ matrix.arquivos }}
