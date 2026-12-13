@@ -2,7 +2,8 @@ import { useEffect, type ReactNode } from 'react'
 import { useStore } from '../store'
 import { Icon } from './common'
 import { FieldValueEditor } from './editors'
-import { sourceShortLabel, sourceTitle } from '../util'
+import { fileOf, sourceShortLabel, sourceTitle } from '../util'
+import { attachPdfToSource } from '../pdfActions'
 import { BIBLIO_ROLES } from '@shared/types'
 
 /** Ficha completa da fonte: todos os campos gerais, inclusive os ocultos na tabela. */
@@ -56,6 +57,36 @@ export function SourceDrawer(props: { sourceId: string; onClose: () => void; sho
           </button>
         </div>
         <div className="drawer-body">
+          <div className="file-box">
+            {fileOf(data, source.id) ? (
+              <>
+                <Icon name="drafts" size={18} />
+                <div className="grow">
+                  <strong className="small">{fileOf(data, source.id)!.original_name}</strong>
+                  <div className="muted small">
+                    {fileOf(data, source.id)!.page_count ? `${fileOf(data, source.id)!.page_count} páginas · ` : ''}
+                    {(fileOf(data, source.id)!.size / 1024 / 1024).toFixed(1)} MB
+                  </div>
+                </div>
+                <button
+                  className="btn small primary"
+                  onClick={() => {
+                    props.onClose()
+                    useStore.getState().openInReader(fileOf(data, source.id)!.id)
+                  }}
+                >
+                  Abrir para leitura
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="muted small grow">Sem PDF. A fonte pode ficar assim; anexe quando tiver o arquivo.</span>
+                <button className="btn small" onClick={() => void attachPdfToSource(source.id)}>
+                  <Icon name="plus" size={13} /> Anexar PDF…
+                </button>
+              </>
+            )}
+          </div>
           {fields.map((f) => (
             <div className="form-field" key={f.id}>
               <label className="form-label">

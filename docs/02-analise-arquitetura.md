@@ -130,3 +130,15 @@ Princípios:
 - **Backup automático diário** ao abrir o app (10 últimos) + backup manual e restauração (com cópia de segurança antes de restaurar).
 - **Colunas visíveis por padrão**: as mesmas da planilha de referência (fonte, autores, datas, referência, status); os demais campos ficam na ficha da fonte e podem ser mostrados em "Colunas".
 - **Mapeamento provisório categoria → cor** em `src/main/template.ts` (a confirmar com a pessoa usuária).
+
+## 9. Decisões tomadas na Etapa 2 (leitor de PDF)
+
+- **pdf.js 6** desenha cada página num canvas e, por cima, a camada de texto selecionável. Só as páginas perto da área visível são desenhadas (rolagem leve em PDFs longos). Fontes padrão, mapas de caracteres e decodificadores do pdf.js são copiados para o app no build (nada é baixado da internet).
+- **Âncora do destaque**: retângulos normalizados (0–1) por página + o texto exato selecionado. Não depende do zoom nem do tamanho da tela. O texto é limpo ao salvar (hífen de quebra de linha, espaços).
+- **Destaque por categoria = trecho na tabela** (mesmo registro): o destaque guarda `excerpt_id`. Excluir o trecho manda os dois para a lixeira juntos e a restauração traz os dois. "Remover só a marcação" mantém o trecho e mostra "sem marcação" na tabela.
+- **Destaque comum** fica só no PDF (cor da paleta) e pode ser enviado para a tabela depois.
+- **Cores**: claras usam mistura *multiply* (texto preto continua legível). Escuras invertem a região e aplicam a cor por trás, deixando o texto branco. Opacidade ajustável de 65% a 100% (salva no projeto). Trecho em várias categorias mostra as outras cores como um filete abaixo da linha.
+- **PDF digitalizado** (sem texto): o app avisa e oferece "Marcar área" — retângulo + texto digitado, registrado como inserção manual ligada à área. OCR fica para depois.
+- **Arquivo repetido**: o PDF é identificado pelo SHA-256; se já existir no projeto, o app pergunta (abrir o existente ou cadastrar mesmo assim). Nova versão de um artigo = nova fonte.
+- Onde parou a leitura é salvo por arquivo (`last_page`).
+

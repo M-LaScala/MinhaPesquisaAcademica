@@ -73,6 +73,8 @@ export interface ViewSettings {
   hiddenSubfields: string[]
   /** Larguras de coluna definidas pela usuária (chave = id da coluna). */
   colWidths: Record<string, number>
+  /** Opacidade dos destaques no leitor (0,65 a 1). */
+  highlightOpacity: number
 }
 
 export interface Project {
@@ -139,9 +141,52 @@ export interface Source {
   values: Record<string, FieldValue>
 }
 
+/** Retângulo de um destaque, em coordenadas relativas à página (0 a 1). */
+export interface AnchorRect {
+  p: number
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/** Localização de um trecho no PDF: retângulos por página + o texto exato selecionado. */
+export interface Anchor {
+  rects: AnchorRect[]
+  exact: string
+  /** Seleção feita desenhando uma área (PDF sem texto selecionável). */
+  area?: boolean
+}
+
+export interface SourceFile {
+  id: string
+  source_id: string
+  original_name: string
+  sha256: string
+  size: number
+  page_count: number | null
+  has_text: boolean | null
+  last_page: number | null
+  created_at: string
+}
+
+export interface Highlight {
+  id: string
+  source_file_id: string
+  /** Destaque vinculado a um trecho (vai para a tabela). Nulo = destaque comum, só visual. */
+  excerpt_id: string | null
+  /** Cor do destaque comum. O vinculado usa a cor da categoria do trecho. */
+  color_id: string | null
+  anchor: Anchor
+  text: string
+  created_at: string
+}
+
 export interface Excerpt {
   id: string
   source_id: string
+  source_file_id: string | null
+  anchor: Anchor | null
   page_start: number | null
   page_end: number | null
   printed_page: string | null
@@ -167,9 +212,11 @@ export interface ProjectData {
   options: OptionItem[]
   sources: Source[]
   excerpts: Excerpt[]
+  files: SourceFile[]
+  highlights: Highlight[]
 }
 
-export type TrashKind = 'project' | 'source' | 'excerpt' | 'category' | 'field' | 'option'
+export type TrashKind = 'project' | 'source' | 'excerpt' | 'category' | 'field' | 'option' | 'highlight'
 
 export interface TrashItem {
   kind: TrashKind
@@ -181,6 +228,10 @@ export interface TrashItem {
 
 export interface NewExcerptInput {
   source_id: string
+  /** Quando o trecho vem do leitor: arquivo e localização (cria também a marcação no PDF). */
+  source_file_id?: string | null
+  anchor?: Anchor | null
+  page_end?: number | null
   category_ids: string[]
   page_start: number | null
   printed_page: string | null
@@ -222,6 +273,15 @@ export interface DataInfo {
   lastAutoBackup: string | null
 }
 
+export interface PickedPdf {
+  path: string
+  name: string
+  size: number
+  sha256: string
+  /** Fontes do projeto que já têm este mesmo arquivo. */
+  duplicates: { source_id: string; title: string }[]
+}
+
 export interface BackupResult {
   ok: boolean
   path?: string
@@ -247,6 +307,18 @@ export interface ApiSpec {
   setExcerptCategories(id: string, categoryIds: string[]): void
   setExcerptValue(excerptId: string, fieldId: string, value: FieldValue): void
   deleteExcerpt(id: string): void
+
+  pickPdf(projectId: string): Promise<PickedPdf | null>
+  attachPdf(sourceId: string, path: string, originalName: string): SourceFile
+  createSourceFromPdf(projectId: string, path: string, originalName: string): { source: Source; file: SourceFile }
+  readPdf(fileId: string): Uint8Array
+  setFileInfo(fileId: string, pageCount: number, hasText: boolean): void
+  setLastPage(fileId: string, page: number): void
+  createHighlight(fileId: string, colorId: string, anchor: Anchor): Highlight
+  updateHighlightColor(id: string, colorId: string): void
+  linkHighlight(id: string, categoryIds: string[]): Excerpt
+  /** Remove só a marcação visual; o trecho (se houver) continua na tabela. */
+  deleteHighlight(id: string): void
 
   createCategory(projectId: string, name: string, colorId: string | null): Category
   updateCategory(id: string, patch: CategoryPatch): void
@@ -296,6 +368,16 @@ export const API_METHODS: ApiMethod[] = [
   'setExcerptCategories',
   'setExcerptValue',
   'deleteExcerpt',
+  'pickPdf',
+  'attachPdf',
+  'createSourceFromPdf',
+  'readPdf',
+  'setFileInfo',
+  'setLastPage',
+  'createHighlight',
+  'updateHighlightColor',
+  'linkHighlight',
+  'deleteHighlight',
   'createCategory',
   'updateCategory',
   'moveCategory',

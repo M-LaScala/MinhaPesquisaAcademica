@@ -5,11 +5,12 @@ import { ReviewView } from './views/ReviewView'
 import { LibraryView } from './views/LibraryView'
 import { ProjectsView } from './views/ProjectsView'
 import { SettingsView } from './views/SettingsView'
+import { ReaderView } from './views/ReaderView'
 
 const NAV: { id: Area; label: string; icon: string; stage?: string }[] = [
   { id: 'projects', label: 'Projetos', icon: 'projects' },
   { id: 'library', label: 'Biblioteca', icon: 'library' },
-  { id: 'reader', label: 'Leitura', icon: 'reader', stage: 'etapa 2' },
+  { id: 'reader', label: 'Leitura', icon: 'reader' },
   { id: 'review', label: 'Revisão de literatura', icon: 'review' },
   { id: 'themes', label: 'Trechos por tema', icon: 'themes', stage: 'etapa 3' },
   { id: 'drafts', label: 'Rascunhos', icon: 'drafts', stage: 'etapa 4' }
@@ -37,19 +38,7 @@ export function App(): ReactNode {
   else if (area === 'library') content = <LibraryView />
   else if (area === 'review') content = <ReviewView />
   else if (area === 'settings') content = <SettingsView />
-  else if (area === 'reader')
-    content = (
-      <Placeholder
-        title="Leitura"
-        stage="etapa 2"
-        items={[
-          'Abrir PDFs, navegar pelas páginas, zoom e retomar onde parou',
-          'Selecionar um trecho e escolher a categoria numa barra com cores e nomes',
-          'O trecho entra automaticamente na tabela, ligado à página e à posição',
-          'Destaque comum (só visual), corrigir categoria e voltar à passagem a partir da tabela'
-        ]}
-      />
-    )
+  else if (area === 'reader') content = <ReaderView />
   else if (area === 'themes')
     content = (
       <Placeholder

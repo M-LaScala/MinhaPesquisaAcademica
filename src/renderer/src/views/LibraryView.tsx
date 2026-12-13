@@ -3,7 +3,8 @@ import { useStore } from '../store'
 import { Icon } from '../components/common'
 import { SelectInput } from '../components/editors'
 import { SourceDrawer } from '../components/SourceDrawer'
-import { fieldByRole, formatAuthors, optionsFor, sourceTitle } from '../util'
+import { fieldByRole, fileOf, formatAuthors, optionsFor, sourceTitle } from '../util'
+import { newSourceFromPdf } from '../pdfActions'
 
 function normalize(s: string): string {
   return s
@@ -18,6 +19,7 @@ export function LibraryView(): ReactNode {
   const persist = useStore((s) => s.persist)
   const reload = useStore((s) => s.reload)
   const openInReview = useStore((s) => s.openSourceInReview)
+  const openInReader = useStore((s) => s.openInReader)
   const [query, setQuery] = useState('')
   const [drawer, setDrawer] = useState<string | null>(null)
 
@@ -69,14 +71,23 @@ export function LibraryView(): ReactNode {
               aria-label="Buscar fontes"
             />
           </div>
-          <button className="btn primary" onClick={() => void add()}>
-            <Icon name="plus" /> Nova fonte
+          <button className="btn" onClick={() => void add()}>
+            <Icon name="plus" /> Nova fonte (sem PDF)
+          </button>
+          <button
+            className="btn primary"
+            onClick={async () => {
+              const r = await newSourceFromPdf()
+              if (r) setDrawer(r.sourceId)
+            }}
+          >
+            <Icon name="plus" /> Nova fonte a partir de PDF
           </button>
         </div>
       </div>
       <p className="muted small page-hint">
-        Uma fonte pode existir antes da leitura e mesmo sem PDF; os campos podem ser preenchidos aos poucos. Anexar PDF e
-        buscar por DOI chegam nas próximas etapas.
+        Uma fonte pode existir antes da leitura e mesmo sem PDF; os campos podem ser preenchidos aos poucos. Preencher dados
+        buscar por DOI chega na etapa 3.
       </p>
       <div className="card">
         <table className="list-table">
@@ -86,8 +97,9 @@ export function LibraryView(): ReactNode {
               <th style={{ width: '22%' }}>Autoria</th>
               <th style={{ width: 190 }}>Tipo de fonte</th>
               <th style={{ width: 140 }}>Status de leitura</th>
+              <th style={{ width: 60 }}>PDF</th>
               <th style={{ width: 80 }}>Trechos</th>
-              <th style={{ width: 150 }} />
+              <th style={{ width: 210 }} />
             </tr>
           </thead>
           <tbody>
@@ -117,8 +129,14 @@ export function LibraryView(): ReactNode {
                     />
                   )}
                 </td>
+                <td className="num">{fileOf(data, s.id) ? <span className="tag">PDF</span> : <span className="muted">—</span>}</td>
                 <td className="num">{counts.get(s.id) ?? 0}</td>
                 <td className="row-actions-cell">
+                  {fileOf(data, s.id) && (
+                    <button className="btn tiny primary" onClick={() => openInReader(fileOf(data, s.id)!.id)}>
+                      Ler
+                    </button>
+                  )}
                   <button className="btn tiny" onClick={() => setDrawer(s.id)}>
                     Ficha
                   </button>
@@ -130,7 +148,7 @@ export function LibraryView(): ReactNode {
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={6} className="empty-row">
+                <td colSpan={7} className="empty-row">
                   {query ? 'Nenhuma fonte encontrada para essa busca.' : 'Nenhuma fonte cadastrada ainda.'}
                 </td>
               </tr>

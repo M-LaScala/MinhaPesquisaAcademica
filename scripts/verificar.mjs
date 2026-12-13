@@ -5,18 +5,21 @@ import { createRequire } from 'node:module'
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { gerarPdfTeste } from './pdf-teste.mjs'
 
 const require = createRequire(import.meta.url)
 const root = resolve(import.meta.dirname, '..')
 const outDir = resolve(process.argv[2] ?? join(root, 'out', 'screenshots'))
 mkdirSync(outDir, { recursive: true })
 const userData = mkdtempSync(join(tmpdir(), 'minha-pesquisa-teste-'))
+const pdfPath = await gerarPdfTeste(join(userData, 'artigo-ficticio.pdf'))
+const env = { ...process.env, MP_USER_DATA: userData, MP_TEST_PICK_PDF: pdfPath }
 
 const errors = []
 const app = await electron.launch({
   executablePath: require('electron'),
   args: [root],
-  env: { ...process.env, MP_USER_DATA: userData }
+  env
 })
 const win = await app.firstWindow()
 win.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
@@ -94,17 +97,99 @@ try {
   await win.waitForSelector('text=Trecho de teste inserido')
   step('Exclusão foi para a lixeira e a restauração trouxe o trecho de volta')
 
-  // 7) Persistência: fechar e reabrir
+  // 7) Leitor de PDF: nova fonte a partir de PDF, destaque por categoria vira linha na tabela
+  await win.getByRole('button', { name: 'Biblioteca' }).click()
+  await win.getByRole('button', { name: 'Nova fonte a partir de PDF' }).click()
+  await win.waitForSelector('.drawer .file-box')
+  await win.getByRole('button', { name: 'Abrir para leitura' }).click()
+  const span = win.locator('.pdf-page[data-page="1"] .textLayer span', { hasText: 'multiplicador de capacidades' })
+  await span.waitFor({ timeout: 15000 })
+  await win.waitForTimeout(300)
+  step('PDF abriu no leitor com camada de texto selecionável')
+  await shot('11-leitor')
+
+  const dragOver = async (loc) => {
+    const b = await loc.boundingBox()
+    await win.mouse.move(b.x + 2, b.y + b.height / 2)
+    await win.mouse.down()
+    await win.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 4 })
+    await win.mouse.move(b.x + b.width - 2, b.y + b.height / 2, { steps: 4 })
+    await win.mouse.up()
+  }
+  await dragOver(span)
+  await win.waitForSelector('.sel-toolbar')
+  await shot('12-barra-categorias')
+  await win.locator('.sel-cat', { hasText: 'Conceitos' }).click()
+  await win.locator('.reader-side .quote', { hasText: 'Nesse sentido, a IA' }).waitFor()
+  await win.waitForSelector('.pdf-page[data-page="1"] .hl-light')
+  step('Seleção + categoria criou o destaque no PDF e a linha na tabela ao lado')
+  await win.waitForTimeout(700)
+  await shot('13-destaque-e-tabela')
+
+  // Clique no destaque abre as opções
+  const hl = win.locator('.pdf-page[data-page="1"] .hl-light').first()
+  const hb = await hl.boundingBox()
+  await win.mouse.click(hb.x + hb.width / 2, hb.y + hb.height / 2)
+  await win.waitForSelector('.hl-popover')
+  await shot('14-popover-destaque')
+  await win.keyboard.press('Escape')
+
+  // Destaque comum (sem ir para a tabela) numa cor escura
+  const span2 = win.locator('.pdf-page[data-page="2"] .textLayer span', { hasText: 'Estados Unidos' })
+  await span2.scrollIntoViewIfNeeded()
+  await span2.waitFor()
+  const rowsInTable = await win.locator('.reader-side tr[data-excerpt]').count()
+  await dragOver(span2)
+  await win.waitForSelector('.sel-toolbar')
+  await win.getByRole('button', { name: /Só destacar/ }).click()
+  await win.getByRole('button', { name: 'Destacar com Azul', exact: true }).click()
+  await win.waitForSelector('.pdf-page[data-page="2"] .hl-col')
+  if ((await win.locator('.reader-side tr[data-excerpt]').count()) !== rowsInTable) throw new Error('Destaque comum criou linha na tabela')
+  step('Destaque comum em cor escura não criou linha (texto fica branco sobre a cor)')
+  await shot('15-destaque-comum-escuro')
+
+  // Página sem texto: marcar área e digitar o trecho
+  const p4 = win.locator('.pdf-page[data-page="4"]')
+  await p4.scrollIntoViewIfNeeded()
+  await win.waitForSelector('.pdf-page[data-page="4"] .page-notext')
+  await win.getByRole('button', { name: /Marcar área/ }).click()
+  const b4 = await p4.boundingBox()
+  await win.mouse.move(b4.x + b4.width * 0.1, b4.y + b4.height * 0.08)
+  await win.mouse.down()
+  await win.mouse.move(b4.x + b4.width * 0.8, b4.y + b4.height * 0.3, { steps: 6 })
+  await win.mouse.up()
+  await win.waitForSelector('.sel-toolbar')
+  await win.locator('.sel-cat', { hasText: 'Evidências' }).click()
+  await win.getByRole('dialog').locator('textarea').fill('Trecho digitado a partir da área marcada.')
+  await win.getByRole('button', { name: 'Adicionar trecho' }).click()
+  await win.locator('.reader-side .quote', { hasText: 'área marcada' }).waitFor()
+  await win.waitForSelector('.pdf-page[data-page="4"] .hl-area')
+  step('Área marcada em página sem texto virou trecho manual ligado ao PDF')
+  await shot('16-area-marcada')
+  await win.getByRole('button', { name: /Marcar área/ }).click()
+
+  // Da tabela para a passagem no PDF
+  await win.getByRole('button', { name: 'Revisão de literatura' }).click()
+  const cell = win.locator('.excerpt-cell', { hasText: 'Nesse sentido, a IA' })
+  await cell.scrollIntoViewIfNeeded()
+  await cell.hover()
+  await cell.locator('.to-pdf').click()
+  await win.waitForSelector('.pdf-page[data-page="1"] .hl-flash', { timeout: 10000 })
+  step('Botão PDF na tabela abriu o leitor na passagem certa')
+  await shot('17-volta-ao-pdf')
+
+  // 8) Persistência: fechar e reabrir
   await app.close()
   const app2 = await electron.launch({
     executablePath: require('electron'),
     args: [root],
-    env: { ...process.env, MP_USER_DATA: userData }
+    env
   })
   const win2 = await app2.firstWindow()
   await win2.waitForSelector('table.review')
   await win2.waitForSelector('text=Comentário escrito na tabela')
   await win2.waitForSelector('text=Trecho de teste inserido')
+  await win2.waitForSelector('text=Nesse sentido, a IA')
   step('Depois de fechar e reabrir, o comentário e o trecho continuam lá')
   await app2.close()
 } catch (err) {

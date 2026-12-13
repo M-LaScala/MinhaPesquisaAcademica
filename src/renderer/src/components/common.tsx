@@ -81,21 +81,22 @@ export function DialogHost(): ReactNode {
   const dialog = useStore((s) => s.dialog)
   const close = useStore((s) => s.closeDialog)
   if (!dialog) return null
+  const last = dialog.buttons.length - 1
   return (
     <Modal
       title={dialog.title}
-      onClose={() => close(false)}
-      width={460}
-      footer={
-        <>
-          <button className="btn" onClick={() => close(false)}>
-            {dialog.cancelLabel ?? 'Cancelar'}
-          </button>
-          <button className={dialog.danger ? 'btn danger' : 'btn primary'} onClick={() => close(true)} autoFocus>
-            {dialog.confirmLabel ?? 'Confirmar'}
-          </button>
-        </>
-      }
+      onClose={() => close(null)}
+      width={480}
+      footer={dialog.buttons.map((b, i) => (
+        <button
+          key={b.value}
+          className={b.kind === 'danger' ? 'btn danger' : b.kind === 'primary' ? 'btn primary' : 'btn'}
+          onClick={() => close(b.value === 'cancel' ? null : b.value)}
+          autoFocus={i === last}
+        >
+          {b.label}
+        </button>
+      ))}
     >
       <p className="dialog-msg">{dialog.message}</p>
     </Modal>

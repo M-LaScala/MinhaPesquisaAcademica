@@ -85,9 +85,10 @@ export function useColumns(data: ProjectData): { gen: GenCol[]; subs: SubCol[]; 
   }, [data.fields, data.categories, data.project.view])
 }
 
-export function ReviewView(): ReactNode {
+export function ReviewView(props: { embedded?: boolean } = {}): ReactNode {
   const data = useStore((s) => s.data)!
   const focusSourceId = useStore((s) => s.focusSourceId)
+  const focusExcerptId = useStore((s) => s.focusExcerptId)
   const clearFocus = useStore((s) => s.clearFocus)
   const updateView = useStore((s) => s.updateView)
   const reload = useStore((s) => s.reload)
@@ -99,6 +100,39 @@ export function ReviewView(): ReactNode {
   const [newExcerptFor, setNewExcerptFor] = useState<string | null>(null)
   const [openExcerpt, setOpenExcerpt] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+
+  // Mantém o nome da categoria visível ao rolar para o lado (sticky aninhado não funciona dentro do cabeçalho fixo).
+  useEffect(() => {
+    const wrap = scrollRef.current
+    if (!wrap) return
+    let frame = 0
+    const update = (): void => {
+      frame = 0
+      const table = wrap.querySelector<HTMLElement>('table.review')
+      const titleW = table ? parseFloat(getComputedStyle(table).getPropertyValue('--title-w')) || 0 : 0
+      const edge = wrap.getBoundingClientRect().left + titleW
+      wrap.querySelectorAll<HTMLElement>('th.cat-head').forEach((th) => {
+        const label = th.querySelector<HTMLElement>('.cat-label')
+        if (!label) return
+        const room = th.clientWidth - label.offsetWidth - 36
+        const shift = Math.max(0, Math.min(edge - th.getBoundingClientRect().left, room))
+        label.style.transform = shift > 0 ? `translateX(${shift}px)` : ''
+      })
+    }
+    const onScroll = (): void => {
+      if (!frame) frame = requestAnimationFrame(update)
+    }
+    wrap.addEventListener('scroll', onScroll, { passive: true })
+    const ro = new ResizeObserver(onScroll)
+    const table = wrap.querySelector('table.review')
+    if (table) ro.observe(table)
+    onScroll()
+    return () => {
+      wrap.removeEventListener('scroll', onScroll)
+      ro.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  })
 
   const cols: Col[] = [...gen, ...subs]
   const widthOf = (c: Col): number => tempWidths[c.id] ?? c.width
@@ -122,6 +156,21 @@ export function ReviewView(): ReactNode {
     }
     clearFocus()
   }, [focusSourceId, clearFocus])
+
+  useEffect(() => {
+    if (!focusExcerptId) return
+    const t = setTimeout(() => {
+      const row = document.querySelector<HTMLElement>(`tr[data-excerpt="${focusExcerptId}"]`)
+      if (row) {
+        const cell = row.querySelector<HTMLElement>('td.sub-cell.filled')
+        ;(cell ?? row).scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' })
+        row.classList.add('flash-row')
+        setTimeout(() => row.classList.remove('flash-row'), 1800)
+      }
+      clearFocus()
+    }, 60)
+    return () => clearTimeout(t)
+  }, [focusExcerptId, clearFocus, data.excerpts])
 
   const startResize = (col: Col, e: React.MouseEvent): void => {
     e.preventDefault()
@@ -166,7 +215,7 @@ export function ReviewView(): ReactNode {
   const hiddenSubs = BASE_SUBS.filter((s) => data.project.view.hiddenSubfields.includes(s.key))
 
   return (
-    <div className="review-view">
+    <div className={`review-view ${props.embedded ? 'embedded' : ''}`}>
       <div className="view-head">
         <div className="view-title">
           <Icon name="review" size={18} />
@@ -187,7 +236,18 @@ export function ReviewView(): ReactNode {
       </div>
 
       <div className="table-scroll" ref={scrollRef}>
-        <table className="review" style={{ width: totalWidth }}>
+        <table
+          className="review"
+          style={
+            {
+              width: totalWidth,
+              '--title-w': `${(() => {
+                const t = cols.find((c) => 'sticky' in c && c.sticky)
+                return t ? widthOf(t) : 0
+              })()}px`
+            } as React.CSSProperties
+          }
+        >
           <colgroup>
             {cols.map((c) => (
               <col key={c.id} style={{ width: widthOf(c) }} />
@@ -212,6 +272,7 @@ export function ReviewView(): ReactNode {
                     style={{ background: hex ?? '#e8e8e8', color: contrastText(hex) }}
                   >
                     <div className="cat-head-inner">
+                      <span className="cat-label">
                       <button
                         className="cat-toggle"
                         onClick={() => useStore.getState().updateCategory(cat.id, { collapsed: !cat.collapsed })}
@@ -221,6 +282,7 @@ export function ReviewView(): ReactNode {
                       </button>
                       <span className="cat-name" title={cat.name}>
                         {cat.name}
+                      </span>
                       </span>
                       <button
                         className="cat-toggle"
@@ -336,7 +398,7 @@ const SourceBlock = memo(
     return (
       <tbody className="block" id={`block-${source.id}`}>
         {rows.map((ex, i) => (
-          <tr key={ex?.id ?? 'empty'}>
+          <tr key={ex?.id ?? 'empty'} data-excerpt={ex?.id}>
             {i === 0 &&
               gen.map((c) => (
                 <td key={c.id} rowSpan={rows.length} className={`gen-cell ${c.sticky ? 'sticky-col' : ''}`}>
@@ -381,7 +443,8 @@ const SourceBlock = memo(
     a.subs === b.subs &&
     a.data.options === b.data.options &&
     a.data.colors === b.data.colors &&
-    a.data.fields === b.data.fields
+    a.data.fields === b.data.fields &&
+    a.data.highlights === b.data.highlights
 )
 
 function TitleCell(props: BlockProps & { field: FieldDef; count: number }): ReactNode {
@@ -487,12 +550,15 @@ function ExcerptCell(props: { excerpt: Excerpt; col: SubCol; data: ProjectData; 
 
   if (key === 'text') {
     const others = ex.category_ids.filter((id) => id !== col.cat.id)
+    const unmarked = !!ex.anchor && !data.highlights.some((h) => h.excerpt_id === ex.id)
     return (
+      <div className="excerpt-cell">
       <button className="excerpt-text" onClick={() => props.onOpen(ex.id)} title="Abrir o trecho">
         <span className="quote">{excerptText(ex)}</span>
         <span className="excerpt-meta">
           {pageLabel(ex) && <span className="badge">{pageLabel(ex)}</span>}
           {ex.is_manual && <span className="badge subtle">manual</span>}
+          {unmarked && <span className="badge subtle">sem marcação</span>}
           {ex.text_corrected != null && <span className="badge subtle">corrigido</span>}
           {others.map((id) => {
             const cat = data.categories.find((c) => c.id === id)
@@ -501,6 +567,16 @@ function ExcerptCell(props: { excerpt: Excerpt; col: SubCol; data: ProjectData; 
           })}
         </span>
       </button>
+      {ex.source_file_id && (
+        <button
+          className="to-pdf"
+          title="Abrir a passagem no PDF"
+          onClick={() => useStore.getState().openInReader(ex.source_file_id!, ex.id)}
+        >
+          PDF
+        </button>
+      )}
+      </div>
     )
   }
   if (key === 'objective') {

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import type { ProjectData } from '@shared/types'
+import type { Anchor, ProjectData } from '@shared/types'
 import { useStore } from '../store'
 import { Icon, Modal } from './common'
 import { SelectInput } from './editors'
@@ -63,14 +63,22 @@ function CategoryPicker(props: {
 }
 
 /** Registro manual de trecho (enquanto o leitor de PDF não existe, e para PDFs sem texto selecionável). */
-export function NewExcerptModal(props: { sourceId: string; onClose: () => void }): ReactNode {
+export function NewExcerptModal(props: {
+  sourceId: string
+  onClose: () => void
+  /** Quando vem de uma área marcada no PDF. */
+  fileId?: string
+  anchor?: Anchor
+  initialCategoryId?: string
+}): ReactNode {
   const data = useStore((s) => s.data)!
   const createExcerpt = useStore((s) => s.createExcerpt)
   const source = data.sources.find((s) => s.id === props.sourceId)
   const visible = data.categories.filter((c) => !c.hidden)
-  const [primary, setPrimary] = useState(visible[0]?.id ?? data.categories[0]?.id ?? '')
+  const [primary, setPrimary] = useState(props.initialCategoryId ?? visible[0]?.id ?? data.categories[0]?.id ?? '')
+  const areaPage = props.anchor ? Math.min(...props.anchor.rects.map((r) => r.p)) : null
   const [others, setOthers] = useState<string[]>([])
-  const [page, setPage] = useState('')
+  const [page, setPage] = useState(areaPage ? String(areaPage) : '')
   const [printed, setPrinted] = useState('')
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -85,15 +93,20 @@ export function NewExcerptModal(props: { sourceId: string; onClose: () => void }
       page_start: page ? Number(page) : null,
       printed_page: printed.trim() || null,
       text: text.trim(),
-      is_manual: true
+      is_manual: true,
+      source_file_id: props.fileId ?? null,
+      anchor: props.anchor ? { ...props.anchor, exact: text.trim() } : null
     })
     setBusy(false)
-    if (created) props.onClose()
+    if (created) {
+      useStore.setState({ focusExcerptId: created.id })
+      props.onClose()
+    }
   }
 
   return (
     <Modal
-      title="Novo trecho (inserção manual)"
+      title={props.anchor ? 'Trecho de área marcada (transcrição manual)' : 'Novo trecho (inserção manual)'}
       onClose={props.onClose}
       width={640}
       footer={
@@ -108,7 +121,8 @@ export function NewExcerptModal(props: { sourceId: string; onClose: () => void }
       }
     >
       <p className="muted small">
-        Fonte: <strong>{source ? sourceTitle(data, source) : ''}</strong>. O trecho fica identificado como inserção manual.
+        Fonte: <strong>{source ? sourceTitle(data, source) : ''}</strong>. O trecho fica identificado como inserção manual
+        {props.anchor ? ', ligado à área marcada no PDF.' : '.'}
       </p>
       <CategoryPicker
         data={data}
@@ -153,6 +167,8 @@ export function ExcerptModal(props: { excerptId: string; onClose: () => void }):
   const [correction, setCorrection] = useState(ex?.text_corrected ?? ex?.text_extracted ?? '')
   if (!ex) return null
   const source = data.sources.find((s) => s.id === ex.source_id)
+  const fileId = ex.source_file_id ?? data.files.find((f) => f.source_id === ex.source_id)?.id ?? null
+  const hasMark = data.highlights.some((h) => h.excerpt_id === ex.id)
   const primary = ex.primary_category_id ?? ex.category_ids[0] ?? ''
   const others = ex.category_ids.filter((c) => c !== primary)
 
@@ -187,6 +203,17 @@ export function ExcerptModal(props: { excerptId: string; onClose: () => void }):
             <Icon name="trash" /> Excluir trecho
           </button>
           <span className="spacer" />
+          {fileId && (
+            <button
+              className="btn"
+              onClick={() => {
+                props.onClose()
+                useStore.getState().openInReader(fileId, ex.id)
+              }}
+            >
+              Abrir no PDF
+            </button>
+          )}
           <button className="btn primary" onClick={props.onClose}>
             Concluir
           </button>
@@ -196,6 +223,7 @@ export function ExcerptModal(props: { excerptId: string; onClose: () => void }):
       <p className="muted small">
         Fonte: <strong>{source ? sourceTitle(data, source) : ''}</strong>
         {ex.is_manual && ' · inserção manual'}
+        {ex.anchor && !hasMark && ' · sem marcação ativa no PDF'}
       </p>
 
       <div className="excerpt-original">

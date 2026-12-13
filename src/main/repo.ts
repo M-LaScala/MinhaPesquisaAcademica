@@ -8,7 +8,10 @@ import {
   DEFAULT_SOURCE_FIELDS
 } from './template'
 import type {
+  Anchor,
   ApiSpec,
+  Highlight,
+  SourceFile,
   Category,
   CategoryPatch,
   Color,
@@ -31,7 +34,7 @@ import type {
 const now = (): string => new Date().toISOString()
 const uid = (): string => randomUUID()
 
-const DEFAULT_VIEW: ViewSettings = { hiddenSubfields: [], colWidths: {} }
+const DEFAULT_VIEW: ViewSettings = { hiddenSubfields: [], colWidths: {}, highlightOpacity: 0.8 }
 
 interface ProjectRow {
   id: string
@@ -147,7 +150,9 @@ function seedProjectConfig(projectId: string): void {
   })
 }
 
-export const repo: Omit<ApiSpec, 'dataInfo' | 'backupNow' | 'restoreBackup'> = {
+type RepoApi = Omit<ApiSpec, 'dataInfo' | 'backupNow' | 'restoreBackup' | 'pickPdf' | 'attachPdf' | 'createSourceFromPdf' | 'readPdf'>
+
+export const repo: RepoApi = {
   listProjects(): Project[] {
     return all<ProjectRow>('SELECT * FROM projects WHERE deleted_at IS NULL ORDER BY updated_at DESC').map(toProject)
   },
@@ -211,9 +216,12 @@ export const repo: Omit<ApiSpec, 'dataInfo' | 'backupNow' | 'restoreBackup'> = {
       if (src) src.values[v.field_id] = JSON.parse(v.value_json) as FieldValue
     }
 
-    type ExRow = Omit<Excerpt, 'is_manual' | 'category_ids' | 'primary_category_id' | 'values'> & { is_manual: number }
+    type ExRow = Omit<Excerpt, 'is_manual' | 'category_ids' | 'primary_category_id' | 'values' | 'anchor'> & {
+      is_manual: number
+      anchor_json: string | null
+    }
     const exRows = all<ExRow>(
-      `SELECT e.id, e.source_id, e.page_start, e.page_end, e.printed_page, e.sort_key, e.text_extracted,
+      `SELECT e.id, e.source_id, e.source_file_id, e.anchor_json, e.page_start, e.page_end, e.printed_page, e.sort_key, e.text_extracted,
               e.text_corrected, e.is_manual, e.comment, e.synthesis, e.cross_note, e.objective_id, e.created_at
        FROM excerpts e JOIN sources s ON s.id = e.source_id
        WHERE s.project_id = ? AND s.deleted_at IS NULL AND e.deleted_at IS NULL
@@ -221,8 +229,15 @@ export const repo: Omit<ApiSpec, 'dataInfo' | 'backupNow' | 'restoreBackup'> = {
       projectId
     )
     const exMap = new Map<string, Excerpt>()
-    for (const e of exRows) {
-      exMap.set(e.id, { ...e, is_manual: !!e.is_manual, category_ids: [], primary_category_id: null, values: {} })
+    for (const { anchor_json, ...e } of exRows) {
+      exMap.set(e.id, {
+        ...e,
+        anchor: anchor_json ? (JSON.parse(anchor_json) as Anchor) : null,
+        is_manual: !!e.is_manual,
+        category_ids: [],
+        primary_category_id: null,
+        values: {}
+      })
     }
     for (const ec of all<{ excerpt_id: string; category_id: string; is_primary: number }>(
       `SELECT ec.excerpt_id, ec.category_id, ec.is_primary FROM excerpt_categories ec
@@ -245,6 +260,23 @@ export const repo: Omit<ApiSpec, 'dataInfo' | 'backupNow' | 'restoreBackup'> = {
       if (ex) ex.values[v.field_id] = JSON.parse(v.value_json) as FieldValue
     }
 
+    const files = all<Omit<SourceFile, 'has_text'> & { has_text: number | null }>(
+      `SELECT f.id, f.source_id, f.original_name, f.sha256, f.size, f.page_count, f.has_text, f.last_page, f.created_at
+       FROM source_files f JOIN sources s ON s.id = f.source_id
+       WHERE s.project_id = ? AND s.deleted_at IS NULL AND f.deleted_at IS NULL ORDER BY f.created_at`,
+      projectId
+    ).map((f) => ({ ...f, has_text: f.has_text == null ? null : !!f.has_text }))
+
+    // Destaques ativos: os vinculados só aparecem se o trecho também estiver ativo.
+    const highlights = all<Omit<Highlight, 'anchor'> & { anchor_json: string }>(
+      `SELECT h.id, h.source_file_id, h.excerpt_id, h.color_id, h.anchor_json, h.text, h.created_at
+       FROM highlights h JOIN source_files f ON f.id = h.source_file_id JOIN sources s ON s.id = f.source_id
+       LEFT JOIN excerpts e ON e.id = h.excerpt_id
+       WHERE s.project_id = ? AND h.deleted_at IS NULL AND f.deleted_at IS NULL
+         AND (h.excerpt_id IS NULL OR e.deleted_at IS NULL)`,
+      projectId
+    ).map(({ anchor_json, ...h }) => ({ ...h, anchor: JSON.parse(anchor_json) as Anchor }))
+
     return {
       project: toProject(p),
       colors,
@@ -252,7 +284,9 @@ export const repo: Omit<ApiSpec, 'dataInfo' | 'backupNow' | 'restoreBackup'> = {
       fields,
       options,
       sources: [...sourceMap.values()],
-      excerpts: [...exMap.values()]
+      excerpts: [...exMap.values()],
+      files,
+      highlights
     }
   },
 
@@ -304,22 +338,19 @@ export const repo: Omit<ApiSpec, 'dataInfo' | 'backupNow' | 'restoreBackup'> = {
     return tx(() => {
       const id = uid()
       const t = now()
-      // Ordem do artigo: página e posição. Trecho manual entra no fim da página informada.
-      const page = input.page_start ?? 0
-      const last = get<{ k: number | null }>(
-        'SELECT MAX(sort_key) AS k FROM excerpts WHERE source_id = ? AND sort_key >= ? AND sort_key < ?',
-        input.source_id,
-        page * 1_000_000,
-        (page + 1) * 1_000_000
-      )
-      const sortKey = last?.k != null ? last.k + 1 : page * 1_000_000
+      const anchor = input.anchor ?? null
+      const sortKey = anchor ? anchorSortKey(anchor) : manualSortKey(input.source_id, input.page_start ?? 0)
+      const pageEnd = input.page_end ?? input.page_start
       run(
-        `INSERT INTO excerpts (id, source_id, page_start, page_end, printed_page, sort_key, text_extracted, is_manual, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO excerpts (id, source_id, source_file_id, anchor_json, page_start, page_end, printed_page, sort_key,
+                               text_extracted, is_manual, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         input.source_id,
+        input.source_file_id ?? null,
+        anchor ? JSON.stringify(anchor) : null,
         input.page_start,
-        input.page_start,
+        pageEnd,
         input.printed_page,
         sortKey,
         input.text,
@@ -327,6 +358,17 @@ export const repo: Omit<ApiSpec, 'dataInfo' | 'backupNow' | 'restoreBackup'> = {
         t,
         t
       )
+      if (anchor && input.source_file_id) {
+        run(
+          'INSERT INTO highlights (id, source_file_id, excerpt_id, anchor_json, text, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+          uid(),
+          input.source_file_id,
+          id,
+          JSON.stringify(anchor),
+          input.text,
+          t
+        )
+      }
       input.category_ids.forEach((cid, i) => {
         run('INSERT INTO excerpt_categories (excerpt_id, category_id, is_primary) VALUES (?, ?, ?)', id, cid, i === 0)
       })
@@ -334,8 +376,10 @@ export const repo: Omit<ApiSpec, 'dataInfo' | 'backupNow' | 'restoreBackup'> = {
       return {
         id,
         source_id: input.source_id,
+        source_file_id: input.source_file_id ?? null,
+        anchor,
         page_start: input.page_start,
-        page_end: input.page_start,
+        page_end: pageEnd ?? null,
         printed_page: input.printed_page,
         sort_key: sortKey,
         text_extracted: input.text,
@@ -403,8 +447,76 @@ export const repo: Omit<ApiSpec, 'dataInfo' | 'backupNow' | 'restoreBackup'> = {
     })
   },
 
+  /** Trecho vai para a lixeira junto com suas marcações no PDF (voltam juntos ao restaurar). */
   deleteExcerpt(id: string): void {
-    run('UPDATE excerpts SET deleted_at = ? WHERE id = ?', now(), id)
+    tx(() => {
+      const t = now()
+      run('UPDATE excerpts SET deleted_at = ? WHERE id = ?', t, id)
+      run('UPDATE highlights SET deleted_at = ? WHERE excerpt_id = ? AND deleted_at IS NULL', t, id)
+    })
+  },
+
+  // -------------------------------------------------------------- PDF: leitura e destaques
+
+  setFileInfo(fileId: string, pageCount: number, hasText: boolean): void {
+    run('UPDATE source_files SET page_count = ?, has_text = ? WHERE id = ?', pageCount, hasText, fileId)
+  },
+
+  setLastPage(fileId: string, page: number): void {
+    run('UPDATE source_files SET last_page = ? WHERE id = ?', page, fileId)
+  },
+
+  createHighlight(fileId: string, colorId: string, anchor: Anchor): Highlight {
+    const id = uid()
+    const t = now()
+    run(
+      'INSERT INTO highlights (id, source_file_id, color_id, anchor_json, text, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      id,
+      fileId,
+      colorId,
+      JSON.stringify(anchor),
+      anchor.exact,
+      t
+    )
+    return { id, source_file_id: fileId, excerpt_id: null, color_id: colorId, anchor, text: anchor.exact, created_at: t }
+  },
+
+  updateHighlightColor(id: string, colorId: string): void {
+    run('UPDATE highlights SET color_id = ? WHERE id = ?', colorId, id)
+  },
+
+  /** Transforma um destaque comum em trecho da tabela. */
+  linkHighlight(id: string, categoryIds: string[]): Excerpt {
+    if (categoryIds.length === 0) throw new Error('Escolha pelo menos uma categoria')
+    return tx(() => {
+      const h = get<{ source_file_id: string; anchor_json: string; text: string; excerpt_id: string | null }>(
+        'SELECT source_file_id, anchor_json, text, excerpt_id FROM highlights WHERE id = ?',
+        id
+      )
+      if (!h) throw new Error('Destaque não encontrado')
+      if (h.excerpt_id) throw new Error('Este destaque já é um trecho da tabela')
+      const f = get<{ source_id: string }>('SELECT source_id FROM source_files WHERE id = ?', h.source_file_id)!
+      const anchor = JSON.parse(h.anchor_json) as Anchor
+      const pages = anchor.rects.map((r) => r.p)
+      const ex = repo.createExcerpt({
+        source_id: f.source_id,
+        category_ids: categoryIds,
+        page_start: Math.min(...pages),
+        page_end: Math.max(...pages),
+        printed_page: null,
+        text: h.text,
+        is_manual: !!anchor.area,
+        source_file_id: null,
+        anchor
+      })
+      run('UPDATE excerpts SET source_file_id = ? WHERE id = ?', h.source_file_id, ex.id)
+      run('UPDATE highlights SET excerpt_id = ?, color_id = NULL WHERE id = ?', ex.id, id)
+      return { ...ex, source_file_id: h.source_file_id }
+    })
+  },
+
+  deleteHighlight(id: string): void {
+    run('UPDATE highlights SET deleted_at = ? WHERE id = ?', now(), id)
   },
 
   // -------------------------------------------------------------- Categorias
@@ -623,6 +735,21 @@ export const repo: Omit<ApiSpec, 'dataInfo' | 'backupNow' | 'restoreBackup'> = {
           deleted_at: f.deleted_at
         })
       }
+      for (const h of all<{ id: string; text: string; deleted_at: string }>(
+        `SELECT h.id, h.text, h.deleted_at FROM highlights h JOIN source_files f ON f.id = h.source_file_id
+         JOIN sources s ON s.id = f.source_id LEFT JOIN excerpts e ON e.id = h.excerpt_id
+         WHERE s.project_id = ? AND h.deleted_at IS NOT NULL AND (h.excerpt_id IS NULL OR e.deleted_at IS NULL)`,
+        projectId
+      )) {
+        const label = h.text || 'Marcação de área'
+        items.push({
+          kind: 'highlight',
+          id: h.id,
+          label: label.length > 90 ? label.slice(0, 90) + '…' : label,
+          detail: 'Marcação no PDF',
+          deleted_at: h.deleted_at
+        })
+      }
       for (const o of all<{ id: string; name: string; deleted_at: string }>(
         'SELECT id, name, deleted_at FROM options WHERE project_id = ? AND deleted_at IS NOT NULL',
         projectId
@@ -634,7 +761,14 @@ export const repo: Omit<ApiSpec, 'dataInfo' | 'backupNow' | 'restoreBackup'> = {
   },
 
   restore(kind: TrashKind, id: string): void {
-    run(`UPDATE ${TRASH_TABLE[kind]} SET deleted_at = NULL WHERE id = ?`, id)
+    tx(() => {
+      if (kind === 'excerpt') {
+        const e = get<{ deleted_at: string | null }>('SELECT deleted_at FROM excerpts WHERE id = ?', id)
+        if (e?.deleted_at)
+          run('UPDATE highlights SET deleted_at = NULL WHERE excerpt_id = ? AND deleted_at = ?', id, e.deleted_at)
+      }
+      run(`UPDATE ${TRASH_TABLE[kind]} SET deleted_at = NULL WHERE id = ?`, id)
+    })
   },
 
   /** Exclusão definitiva (só a partir da lixeira, com confirmação na interface). */
@@ -658,7 +792,27 @@ const TRASH_TABLE: Record<TrashKind, string> = {
   excerpt: 'excerpts',
   category: 'categories',
   field: 'field_defs',
-  option: 'options'
+  option: 'options',
+  highlight: 'highlights'
+}
+
+/** Ordem do artigo: página, depois posição vertical e horizontal do início do trecho. */
+export function anchorSortKey(anchor: Anchor): number {
+  const first = [...anchor.rects].sort((a, b) => a.p - b.p || a.y - b.y || a.x - b.x)[0]
+  if (!first) return 0
+  return first.p * 1_000_000 + Math.round(first.y * 900_000) + first.x / 10
+}
+
+/** Trecho manual entra no fim da página informada (depois dos trechos marcados no PDF). */
+function manualSortKey(sourceId: string, page: number): number {
+  const base = page * 1_000_000 + 950_000
+  const last = get<{ k: number | null }>(
+    'SELECT MAX(sort_key) AS k FROM excerpts WHERE source_id = ? AND sort_key >= ? AND sort_key < ?',
+    sourceId,
+    base,
+    (page + 1) * 1_000_000
+  )
+  return last?.k != null ? last.k + 1 : base
 }
 
 // ---------------------------------------------------------------- Dados fictícios de exemplo

@@ -15,13 +15,30 @@ export const api = window.api
 
 export type Area = 'projects' | 'library' | 'reader' | 'review' | 'themes' | 'drafts' | 'settings'
 
+export interface DialogButton {
+  label: string
+  value: string
+  kind?: 'primary' | 'danger' | 'default'
+}
+
 interface DialogRequest {
+  title: string
+  message: string
+  buttons: DialogButton[]
+  resolve: (value: string | null) => void
+}
+
+interface ConfirmRequest {
   title: string
   message: string
   confirmLabel?: string
   cancelLabel?: string
   danger?: boolean
-  resolve: (ok: boolean) => void
+}
+
+export interface ReaderTarget {
+  excerptId: string
+  nonce: number
 }
 
 interface State {
@@ -30,6 +47,8 @@ interface State {
   data: ProjectData | null
   area: Area
   focusSourceId: string | null
+  /** Trecho a destacar na tabela (por exemplo, logo depois de criado no leitor). */
+  focusExcerptId: string | null
   loadError: string | null
 
   /** Indicador de salvamento: nunca mostra "Salvo" se a gravação falhou. */
@@ -40,6 +59,9 @@ interface State {
   dialog: DialogRequest | null
   toast: string | null
 
+  readerFileId: string | null
+  readerTarget: ReaderTarget | null
+
   init(): Promise<void>
   setArea(area: Area): void
   openSourceInReview(sourceId: string): void
@@ -49,8 +71,10 @@ interface State {
   refreshProjects(): Promise<void>
   persist(op: () => Promise<unknown>): Promise<boolean>
   retryFailed(): Promise<void>
-  confirm(req: Omit<DialogRequest, 'resolve'>): Promise<boolean>
-  closeDialog(ok: boolean): void
+  confirm(req: ConfirmRequest): Promise<boolean>
+  choose(req: Omit<DialogRequest, 'resolve'>): Promise<string | null>
+  closeDialog(value: string | null): void
+  openInReader(fileId: string, excerptId?: string): void
   showToast(msg: string): void
 
   setSourceValue(sourceId: string, fieldId: string, value: FieldValue): void
@@ -70,12 +94,15 @@ export const useStore = create<State>((set, get) => ({
   data: null,
   area: 'review',
   focusSourceId: null,
+  focusExcerptId: null,
   loadError: null,
   pending: 0,
   saveError: null,
   failedOps: [],
   dialog: null,
   toast: null,
+  readerFileId: null,
+  readerTarget: null,
 
   async init() {
     try {
@@ -99,13 +126,14 @@ export const useStore = create<State>((set, get) => ({
   },
 
   clearFocus() {
-    set({ focusSourceId: null })
+    set({ focusSourceId: null, focusExcerptId: null })
   },
 
   async selectProject(id) {
     const data = await api.getProjectData(id)
     localStorage.setItem(LAST_PROJECT_KEY, id)
-    set({ projectId: id, data, loadError: null })
+    const changed = get().projectId !== id
+    set({ projectId: id, data, loadError: null, ...(changed ? { readerFileId: null, readerTarget: null } : {}) })
   },
 
   async reload() {
@@ -144,14 +172,34 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  confirm(req) {
-    return new Promise<boolean>((resolve) => set({ dialog: { ...req, resolve } }))
+  async confirm(req) {
+    const v = await get().choose({
+      title: req.title,
+      message: req.message,
+      buttons: [
+        { label: req.cancelLabel ?? 'Cancelar', value: 'cancel' },
+        { label: req.confirmLabel ?? 'Confirmar', value: 'ok', kind: req.danger ? 'danger' : 'primary' }
+      ]
+    })
+    return v === 'ok'
   },
 
-  closeDialog(ok) {
+  choose(req) {
+    return new Promise<string | null>((resolve) => set({ dialog: { ...req, resolve } }))
+  },
+
+  closeDialog(value) {
     const d = get().dialog
     set({ dialog: null })
-    d?.resolve(ok)
+    d?.resolve(value)
+  },
+
+  openInReader(fileId, excerptId) {
+    set({
+      area: 'reader',
+      readerFileId: fileId,
+      readerTarget: excerptId ? { excerptId, nonce: Date.now() } : null
+    })
   },
 
   showToast(msg) {

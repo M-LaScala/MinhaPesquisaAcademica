@@ -1,4 +1,4 @@
-import type { Author, Excerpt, FieldDef, FieldValue, OptionItem, PartialDate, ProjectData, Source } from '@shared/types'
+import type { Author, Excerpt, FieldDef, FieldValue, OptionItem, PartialDate, ProjectData, Source, SourceFile } from '@shared/types'
 
 export const MONTHS_ABNT = ['jan.', 'fev.', 'mar.', 'abr.', 'maio', 'jun.', 'jul.', 'ago.', 'set.', 'out.', 'nov.', 'dez.']
 export const MONTHS_FULL = [
@@ -59,7 +59,9 @@ export function optionsFor(data: ProjectData, listKey: string): OptionItem[] {
 export function sourceTitle(data: ProjectData, s: Source): string {
   const f = fieldByRole(data, 'title')
   const t = f ? s.values[f.id] : null
-  return typeof t === 'string' && t.trim() ? t : 'Fonte sem título'
+  if (typeof t === 'string' && t.trim()) return t
+  const file = data.files.find((x) => x.source_id === s.id)
+  return file ? `Sem título — ${file.original_name}` : 'Fonte sem título'
 }
 
 /** Identificação curta: "Costa (2026)", "Lima e Souza (2026)", "Lima et al. (2026)". */
@@ -77,6 +79,10 @@ export function sourceShortLabel(data: ProjectData, s: Source): string {
   }
   const year = isDate(date) && date.y ? String(date.y) : 's.d.'
   return who ? `${who} (${year})` : year === 's.d.' ? '' : `(${year})`
+}
+
+export function fileOf(data: ProjectData, sourceId: string): SourceFile | undefined {
+  return data.files.find((f) => f.source_id === sourceId)
 }
 
 export function excerptText(e: Excerpt): string {

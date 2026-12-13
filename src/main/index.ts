@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { openDb } from './db'
 import { repo } from './repo'
 import { autoBackupIfDue, backupNow, dataInfo, ensureDirs, paths, restoreBackup } from './backup'
+import { attachPdf, createSourceFromPdf, describePdf, pickPdf, readPdf } from './files'
 import { API_METHODS, type ApiMethod } from '@shared/types'
 
 // Permite rodar com uma pasta de dados separada (testes automatizados).
@@ -41,8 +42,14 @@ const handlers: Record<ApiMethod, (...args: never[]) => unknown> = {
   ...(repo as unknown as Record<ApiMethod, (...args: never[]) => unknown>),
   dataInfo: () => dataInfo(),
   backupNow: () => backupNow(mainWindow),
-  restoreBackup: () => restoreBackup(mainWindow)
-}
+  restoreBackup: () => restoreBackup(mainWindow),
+  // MP_TEST_PICK_PDF: usado só pelo roteiro de verificação automática, no lugar da janela de escolha.
+  pickPdf: (projectId: string) =>
+    process.env.MP_TEST_PICK_PDF ? describePdf(process.env.MP_TEST_PICK_PDF, projectId) : pickPdf(mainWindow, projectId),
+  attachPdf: (sourceId: string, path: string, name: string) => attachPdf(sourceId, path, name),
+  createSourceFromPdf: (projectId: string, path: string, name: string) => createSourceFromPdf(projectId, path, name),
+  readPdf: (fileId: string) => readPdf(fileId)
+} as unknown as Record<ApiMethod, (...args: never[]) => unknown>
 
 ipcMain.handle('api', async (_e, method: ApiMethod, args: unknown[]) => {
   if (!API_METHODS.includes(method)) throw new Error(`Método desconhecido: ${method}`)

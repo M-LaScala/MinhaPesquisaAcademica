@@ -175,6 +175,38 @@ const MIGRATIONS: string[] = [
   CREATE INDEX idx_excerpts_source ON excerpts(source_id, sort_key);
   CREATE INDEX idx_excat_category ON excerpt_categories(category_id);
   CREATE INDEX idx_fields_project ON field_defs(project_id, level, position);
+  `,
+  /* v2: PDFs anexados, destaques e localização dos trechos */ `
+  CREATE TABLE source_files (
+    id TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    stored_name TEXT NOT NULL,
+    original_name TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    page_count INTEGER,
+    has_text INTEGER,
+    last_page INTEGER,
+    created_at TEXT NOT NULL,
+    deleted_at TEXT
+  );
+  CREATE INDEX idx_files_source ON source_files(source_id);
+  CREATE INDEX idx_files_sha ON source_files(sha256);
+
+  ALTER TABLE excerpts ADD COLUMN source_file_id TEXT REFERENCES source_files(id) ON DELETE SET NULL;
+
+  CREATE TABLE highlights (
+    id TEXT PRIMARY KEY,
+    source_file_id TEXT NOT NULL REFERENCES source_files(id) ON DELETE CASCADE,
+    excerpt_id TEXT REFERENCES excerpts(id) ON DELETE CASCADE,
+    color_id TEXT REFERENCES colors(id) ON DELETE SET NULL,
+    anchor_json TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    deleted_at TEXT
+  );
+  CREATE INDEX idx_highlights_file ON highlights(source_file_id);
+  CREATE INDEX idx_highlights_excerpt ON highlights(excerpt_id);
   `
 ]
 
