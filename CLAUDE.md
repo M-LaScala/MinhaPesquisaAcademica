@@ -1,5 +1,7 @@
 # MinhaPesquisaAcademica — Plataforma pessoal de pesquisa acadêmica
 
+Nome provisório: **MinhaPesquisaAcademica** (nome definitivo ainda não definido — pendência em `docs/01-conhecimento-requisitos.md` §18).
+
 App desktop (macOS como alvo, desenvolvido no Windows) para a pessoa usuária organizar a revisão de literatura: ler/destacar PDFs, trechos caem automaticamente numa tabela em blocos por artigo, análises por trecho, referência ABNT calculada, rascunhos e exportação.
 
 Antes de qualquer trabalho, leia:

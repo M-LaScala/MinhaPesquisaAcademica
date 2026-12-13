@@ -358,6 +358,7 @@ Capacidade de teste [DEF, tópico 21]: biblioteca com **100 PDFs**; maior tamanh
 
 | Tema | Situação |
 |---|---|
+| Nome do projeto/app | Ainda não definido. Nome provisório: **MinhaPesquisaAcademica** (o mockup mostra "Minha Pesquisa" no menu lateral). Confirmar com a pessoa usuária |
 | Instalação/armazenamento | Delegado ao desenvolvedor → ver `02-analise-arquitetura.md` |
 | Versão da ABNT | Pedir que a ferramenta identifique a versão. Confirmar com orientador(a): NBR 6023:2025 ou 2018 |
 | Trecho multi-categoria | Ela quer (opcional). Decidir: 1 linha com vários conjuntos × 1 linha por categoria; quais campos são compartilhados |
