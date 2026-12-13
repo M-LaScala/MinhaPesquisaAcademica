@@ -4,3 +4,6 @@ dist/
 *.log
 .DS_Store
 src/renderer/public/pdfjs/
+
+# Documentos de pedido originais (dados pessoais): ficam só no computador
+docs/*.docx
