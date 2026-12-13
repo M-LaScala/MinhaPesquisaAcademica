@@ -32,6 +32,10 @@ import type {
   Draft,
   DraftMeta,
   DraftVersion,
+  OcrLine,
+  OcrPage,
+  PageTextInput,
+  PdfSearchHit,
   ViewSettings
 } from '@shared/types'
 
@@ -169,6 +173,7 @@ type RepoApi = Omit<
   | 'saveExport'
   | 'exportDraftDocx'
   | 'exportDraftPdf'
+  | 'ocrPage'
 >
 
 export const repo: RepoApi = {
@@ -220,12 +225,12 @@ export const repo: RepoApi = {
       projectId
     )
 
-    const sourceRows = all<{ id: string; created_at: string }>(
-      'SELECT id, created_at FROM sources WHERE project_id = ? AND deleted_at IS NULL ORDER BY created_at',
+    const sourceRows = all<{ id: string; created_at: string; ref_manual: string | null; ref_manual_base: string | null }>(
+      'SELECT id, created_at, ref_manual, ref_manual_base FROM sources WHERE project_id = ? AND deleted_at IS NULL ORDER BY created_at',
       projectId
     )
     const sourceMap = new Map<string, Source>()
-    for (const s of sourceRows) sourceMap.set(s.id, { id: s.id, created_at: s.created_at, values: {}, origins: {} })
+    for (const s of sourceRows) sourceMap.set(s.id, { ...s, values: {}, origins: {} })
     for (const v of all<{ source_id: string; field_id: string; value_json: string; origin: string }>(
       `SELECT sv.source_id, sv.field_id, sv.value_json, sv.origin FROM source_values sv
        JOIN sources s ON s.id = sv.source_id WHERE s.project_id = ? AND s.deleted_at IS NULL`,
@@ -283,7 +288,9 @@ export const repo: RepoApi = {
     }
 
     const files = all<Omit<SourceFile, 'has_text'> & { has_text: number | null }>(
-      `SELECT f.id, f.source_id, f.original_name, f.sha256, f.size, f.page_count, f.has_text, f.last_page, f.created_at
+      `SELECT f.id, f.source_id, f.original_name, f.sha256, f.size, f.page_count, f.has_text, f.last_page, f.created_at,
+              (SELECT COUNT(*) FROM page_texts pt WHERE pt.file_id = f.id) AS indexed_pages,
+              (SELECT COUNT(*) FROM page_texts pt WHERE pt.file_id = f.id AND pt.origin = 'ocr') AS ocr_pages
        FROM source_files f JOIN sources s ON s.id = f.source_id
        WHERE s.project_id = ? AND s.deleted_at IS NULL AND f.deleted_at IS NULL ORDER BY f.created_at`,
       projectId
@@ -329,7 +336,7 @@ export const repo: RepoApi = {
     const t = now()
     run('INSERT INTO sources (id, project_id, created_at, updated_at) VALUES (?, ?, ?, ?)', id, projectId, t, t)
     touchProject(projectId)
-    return { id, created_at: t, values: {}, origins: {} }
+    return { id, created_at: t, values: {}, origins: {}, ref_manual: null, ref_manual_base: null }
   },
 
   setSourceValue(sourceId: string, fieldId: string, value: FieldValue): void {
@@ -714,6 +721,61 @@ export const repo: RepoApi = {
     run('UPDATE options SET deleted_at = ? WHERE id = ?', now(), id)
   },
 
+  // -------------------------------------------------------------- Referência manual
+
+  setManualReference(sourceId: string, text: string | null, base: string | null): void {
+    const clean = text?.trim() || null
+    run('UPDATE sources SET ref_manual = ?, ref_manual_base = ? WHERE id = ?', clean, clean ? base : null, sourceId)
+    const r = get<{ project_id: string }>('SELECT project_id FROM sources WHERE id = ?', sourceId)
+    if (r) touchProject(r.project_id)
+  },
+
+  // -------------------------------------------------------------- Texto das páginas (busca e OCR)
+
+  savePageTexts(fileId: string, pages: PageTextInput[]): void {
+    tx(() => {
+      for (const p of pages) {
+        // Página já reconhecida por OCR não é sobrescrita pelo texto (vazio) do PDF.
+        const cur = get<{ origin: string }>('SELECT origin FROM page_texts WHERE file_id = ? AND page = ?', fileId, p.page)
+        if (cur?.origin === 'ocr') continue
+        putPageText(fileId, p.page, 'pdf', p.text, null)
+      }
+    })
+  },
+
+  getOcrPages(fileId: string): OcrPage[] {
+    return all<{ page: number; ocr_json: string }>(
+      "SELECT page, ocr_json FROM page_texts WHERE file_id = ? AND origin = 'ocr' AND ocr_json IS NOT NULL ORDER BY page",
+      fileId
+    ).map((r) => ({ page: r.page, lines: JSON.parse(r.ocr_json) as OcrLine[] }))
+  },
+
+  searchPdfText(projectId: string, query: string, fileId?: string): PdfSearchHit[] {
+    const terms = query
+      .normalize('NFC')
+      .split(/\s+/)
+      .map((t) => t.replace(/["*^():]/g, '').trim())
+      .filter(Boolean)
+    if (!terms.length) return []
+    // Cada palavra vira um termo exato (com prefixo na última, para buscar enquanto digita).
+    const match = terms.map((t, i) => `"${t}"${i === terms.length - 1 ? '*' : ''}`).join(' ')
+    return all<{ file_id: string; source_id: string; page: number; snippet: string; origin: 'pdf' | 'ocr' }>(
+      `SELECT fts.file_id, f.source_id, fts.page, snippet(page_texts_fts, 0, '⟦', '⟧', '…', 14) AS snippet, pt.origin
+       FROM page_texts_fts fts
+       JOIN source_files f ON f.id = fts.file_id
+       JOIN sources s ON s.id = f.source_id
+       JOIN page_texts pt ON pt.file_id = fts.file_id AND pt.page = fts.page
+       WHERE page_texts_fts MATCH ? AND s.project_id = ? AND s.deleted_at IS NULL AND f.deleted_at IS NULL
+         AND (? IS NULL OR fts.file_id = ?)
+       ORDER BY s.created_at, f.created_at, fts.page
+       LIMIT 500`,
+      match,
+      projectId,
+      fileId ?? null,
+      fileId ?? null
+    ).map((r) => ({ ...r, page: Number(r.page) }))
+  },
+
   // -------------------------------------------------------------- Rascunhos
 
   createDraft(projectId: string, name: string): DraftMeta {
@@ -938,6 +1000,21 @@ export const repo: RepoApi = {
 }
 
 const EMPTY_DOC = { type: 'doc', content: [{ type: 'paragraph' }] }
+
+export function putPageText(fileId: string, page: number, origin: 'pdf' | 'ocr', text: string, ocr: OcrLine[] | null): void {
+  run('DELETE FROM page_texts WHERE file_id = ? AND page = ?', fileId, page)
+  run('DELETE FROM page_texts_fts WHERE file_id = ? AND page = ?', fileId, page)
+  run(
+    'INSERT INTO page_texts (file_id, page, origin, text, ocr_json, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    fileId,
+    page,
+    origin,
+    text,
+    ocr ? JSON.stringify(ocr) : null,
+    now()
+  )
+  if (text.trim()) run('INSERT INTO page_texts_fts (text, file_id, page) VALUES (?, ?, ?)', text, fileId, page)
+}
 
 /** Começo do texto de um documento do editor (para listar versões e a lixeira). */
 function docPreview(doc: unknown, max = 140): string {

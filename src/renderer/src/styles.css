@@ -1433,7 +1433,11 @@ label.check-row {
   padding: 3px 9px;
   border-radius: 10px;
   z-index: 3;
-  pointer-events: none;
+  white-space: nowrap;
+}
+.page-notext .link-btn {
+  margin: 0 4px;
+  font-size: 11.5px;
 }
 
 /* Destaques: a cor fica por trás das letras (multiplica sobre a página).
@@ -2600,4 +2604,192 @@ select.ref-model {
 .content.multi .ws-panel .review th.sticky-col {
   position: static;
   box-shadow: none;
+}
+
+/* ---------------------------------------------------------------- Referência manual */
+
+.manual-tag {
+  background: #fdf0e1;
+  color: #8a4b12;
+}
+.ref-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0;
+}
+.ref-edit textarea {
+  font-family: 'Times New Roman', Times, serif;
+  font-size: 14px;
+  resize: vertical;
+}
+.ref-edit p {
+  margin: 0;
+}
+.ref-stale {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fdf3e7;
+  border: 1px solid #f0d4b0;
+  font-size: 12.5px;
+  color: #7a4510;
+}
+.ref-stale .ref-text {
+  color: #2b2a27;
+  margin: 6px 0;
+}
+
+/* ---------------------------------------------------------------- OCR e busca no PDF */
+
+.ocr-layer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  /* Acima da camada de texto do pdf.js (vazia nas páginas digitalizadas). */
+  z-index: 3;
+}
+.ocr-line {
+  position: absolute;
+  white-space: pre;
+  color: transparent;
+  transform-origin: 0 0;
+  font-family: sans-serif;
+  cursor: text;
+  user-select: text;
+}
+.ocr-line::selection {
+  background: rgba(0, 100, 255, 0.28);
+}
+.page-ocr-tag {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #5c4500;
+  background: #fff6db;
+  border: 1px solid #ecd9a0;
+  border-radius: 6px;
+  padding: 1px 6px;
+  z-index: 3;
+}
+.textLayer span.find-hit,
+.ocr-line.find-hit {
+  background: rgba(255, 190, 0, 0.45);
+  border-radius: 2px;
+}
+.reader-banner.info {
+  background: #eef4f2;
+  border-bottom-color: #cfe0da;
+  color: #2c4f47;
+}
+.find-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.find-bar input {
+  flex: 0 1 280px;
+  min-width: 120px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+.find-count {
+  min-width: 120px;
+}
+.search-box.big input {
+  font-size: 15px;
+  padding: 8px 4px;
+}
+.index-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff6db;
+  color: #5c4500;
+  font-size: 12.5px;
+}
+.danger-text {
+  color: var(--danger);
+}
+.pdf-hits {
+  max-height: 460px;
+  overflow: auto;
+  margin-top: 8px;
+}
+.hit-group {
+  margin-bottom: 12px;
+}
+.hit-source {
+  padding: 4px 2px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.hit-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 6px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+.hit-row:hover {
+  background: #f3f2ee;
+}
+.hit-snippet {
+  font-size: 13px;
+  line-height: 1.45;
+}
+.hit-snippet mark {
+  background: #ffe08a;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+/* Várias categorias na barra da seleção */
+.sel-cat.on {
+  background: #e6f0ed;
+  border-color: #bfd8d1;
+}
+.swatch.big {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+}
+.sel-check {
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.6);
+}
+.sel-links {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.sel-multi-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+}
+.reader-banner > span:not(.spinner) {
+  flex: 1 1 320px;
 }

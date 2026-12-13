@@ -4,6 +4,7 @@ import { DialogHost, Icon, SaveIndicator, Toast } from './components/common'
 import { ProjectsView } from './views/ProjectsView'
 import { SettingsView } from './views/SettingsView'
 import { LayoutPicker, Workspace } from './components/Workspace'
+import { PdfSearchButton } from './components/PdfSearch'
 
 const NAV: { id: Area; label: string; icon: string }[] = [
   { id: 'projects', label: 'Projetos', icon: 'projects' },
@@ -71,6 +72,7 @@ export function App(): ReactNode {
             </select>
           </label>
           <span className="spacer" />
+          {data && <PdfSearchButton />}
           {data && <LayoutPicker />}
           <SaveIndicator />
         </header>

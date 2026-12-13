@@ -63,6 +63,12 @@ export interface Reference {
   /** Nomes dos dados que faltam para este tipo (o nome visível é resolvido pela interface). */
   pending: (keyof BiblioData)[]
   type: RefTypeKey | null
+  /** Referência escrita à mão (alternativa à calculada). */
+  manual?: boolean
+  /** Só na manual: os dados da fonte mudaram depois que ela foi escrita. */
+  stale?: boolean
+  /** Só na manual: a referência calculada atual. */
+  computed?: Reference
 }
 
 export const MONTHS_ABNT = ['jan.', 'fev.', 'mar.', 'abr.', 'maio', 'jun.', 'jul.', 'ago.', 'set.', 'out.', 'nov.', 'dez.']
@@ -357,7 +363,37 @@ export function refTypeOf(fields: FieldDef[], options: OptionItem[], source: Sou
 }
 
 export function referenceOf(fields: FieldDef[], options: OptionItem[], source: Source): Reference {
-  return formatReference(biblioOf(fields, source), refTypeOf(fields, options, source))
+  const computed = formatReference(biblioOf(fields, source), refTypeOf(fields, options, source))
+  return source.ref_manual ? manualReference(source.ref_manual, source.ref_manual_base, computed) : computed
+}
+
+// ---------------------------------------------------------------- Referência manual
+
+/** Referência escrita à mão. **texto** marca o negrito. Nada é calculado nem apontado como pendência. */
+export function manualReference(text: string, base: string | null, computed: Reference): Reference {
+  const segments: RefSegment[] = []
+  const re = /\*\*(.+?)\*\*/g
+  let last = 0
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    if (m.index > last) segments.push({ t: text.slice(last, m.index) })
+    segments.push({ t: m[1], b: true })
+    last = m.index + m[0].length
+  }
+  if (last < text.length) segments.push({ t: text.slice(last) })
+  return {
+    segments,
+    text: segments.map((s) => s.t).join(''),
+    pending: [],
+    type: computed.type,
+    manual: true,
+    stale: base !== null && base !== computed.text,
+    computed
+  }
+}
+
+/** Texto da calculada com **negrito**, para começar a referência manual a partir dela. */
+export function referenceMarkup(r: Reference): string {
+  return r.segments.map((s) => (s.b ? `**${s.t}**` : s.t)).join('')
 }
 
 // ---------------------------------------------------------------- Citação no texto (autor-data)

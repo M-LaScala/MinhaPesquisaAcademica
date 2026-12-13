@@ -258,6 +258,23 @@ const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL
   );
   CREATE INDEX idx_draft_versions ON draft_versions(draft_id, created_at);
+  `,
+  /* v5: texto das páginas (busca no texto integral e OCR) e referência manual alternativa */ `
+  CREATE TABLE page_texts (
+    file_id TEXT NOT NULL REFERENCES source_files(id) ON DELETE CASCADE,
+    page INTEGER NOT NULL,
+    origin TEXT NOT NULL,
+    text TEXT NOT NULL,
+    ocr_json TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (file_id, page)
+  );
+  CREATE VIRTUAL TABLE page_texts_fts USING fts5(
+    text, file_id UNINDEXED, page UNINDEXED,
+    tokenize = 'unicode61 remove_diacritics 2'
+  );
+  ALTER TABLE sources ADD COLUMN ref_manual TEXT;
+  ALTER TABLE sources ADD COLUMN ref_manual_base TEXT;
   `
 ]
 

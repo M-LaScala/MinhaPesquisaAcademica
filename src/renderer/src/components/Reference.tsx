@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { ABNT_LABEL, REF_TYPES, type BiblioData, type Reference } from '@shared/abnt'
+import { ABNT_LABEL, REF_TYPES, referenceMarkup, type BiblioData, type Reference } from '@shared/abnt'
 import { normalizeDoi, type DoiLookup } from '@shared/crossref'
 import type { FieldDef, FieldValue, Source } from '@shared/types'
 import { useStore } from '../store'
@@ -20,8 +20,26 @@ export function RefText(props: { r: Reference }): ReactNode {
 export function ReferenceBox(props: { source: Source }): ReactNode {
   const data = useStore((s) => s.data)!
   const showToast = useStore((s) => s.showToast)
+  const persist = useStore((s) => s.persist)
+  const reload = useStore((s) => s.reload)
+  const confirm = useStore((s) => s.confirm)
   const r = referenceFor(data, props.source)
   const pend = pendingNames(data, r)
+  const computed = r.computed ?? r
+  const [editing, setEditing] = useState<string | null>(null)
+
+  const saveManual = async (text: string | null, base: string | null): Promise<void> => {
+    if (await persist(() => window.api.setManualReference(props.source.id, text, base))) await reload()
+  }
+  const backToComputed = async (): Promise<void> => {
+    const ok = await confirm({
+      title: 'Voltar à referência calculada',
+      message:
+        'A referência escrita à mão será descartada e a calculada volta a ser usada na tabela e nas exportações. Se quiser guardar o texto, use “Copiar” antes.',
+      confirmLabel: 'Usar a calculada'
+    })
+    if (ok) await saveManual(null, null)
+  }
   const copy = async (): Promise<void> => {
     const html = r.segments.map((s) => (s.b ? `<b>${esc(s.t)}</b>` : esc(s.t))).join('')
     try {
@@ -40,16 +58,79 @@ export function ReferenceBox(props: { source: Source }): ReactNode {
     <div className="ref-box">
       <div className="ref-box-head">
         <span className="form-label">Referência</span>
-        <span className="muted small">{ABNT_LABEL}</span>
+        {r.manual ? <span className="tag manual-tag">escrita à mão</span> : <span className="muted small">{ABNT_LABEL}</span>}
         <span className="spacer" />
+        {editing === null && (
+          <button className="btn tiny" onClick={() => setEditing(r.manual ? props.source.ref_manual ?? '' : referenceMarkup(r))}>
+            {r.manual ? 'Editar' : 'Escrever à mão'}
+          </button>
+        )}
+        {r.manual && editing === null && (
+          <button className="btn tiny" onClick={() => void backToComputed()}>
+            Usar a calculada
+          </button>
+        )}
         <button className="btn tiny" onClick={() => void copy()}>
           Copiar
         </button>
       </div>
-      <p className="ref-text">
-        <RefText r={r} />
-      </p>
-      {pend.length > 0 ? (
+      {editing !== null ? (
+        <div className="ref-edit">
+          <textarea
+            className="form-input"
+            rows={4}
+            value={editing}
+            onChange={(e) => setEditing(e.target.value)}
+            aria-label="Referência escrita à mão"
+            autoFocus
+          />
+          <p className="muted small">
+            Para casos que o modelo não cobre. Use **duas estrelas** em volta do que vai em negrito. A referência manual é usada na tabela
+            e nas exportações, marcada como manual; ela nunca é trocada sem aviso.
+          </p>
+          <div className="row-actions">
+            <button className="btn small" onClick={() => setEditing(null)}>
+              Cancelar
+            </button>
+            <button
+              className="btn small primary"
+              disabled={!editing.trim()}
+              onClick={async () => {
+                await saveManual(editing, computed.text)
+                setEditing(null)
+              }}
+            >
+              Salvar referência manual
+            </button>
+          </div>
+        </div>
+      ) : (
+        <p className="ref-text">
+          <RefText r={r} />
+        </p>
+      )}
+      {r.manual && r.stale && editing === null && (
+        <div className="ref-stale">
+          <Icon name="alert" size={13} /> Os dados da fonte mudaram depois que você escreveu esta referência. A calculada agora é:
+          <p className="ref-text">
+            <RefText r={computed} />
+          </p>
+          <div className="row-actions">
+            <button className="btn tiny" onClick={() => void saveManual(props.source.ref_manual, computed.text)}>
+              Manter a minha
+            </button>
+            <button className="btn tiny" onClick={() => setEditing(props.source.ref_manual ?? '')}>
+              Editar a minha
+            </button>
+            <button className="btn tiny primary" onClick={() => void backToComputed()}>
+              Usar a calculada
+            </button>
+          </div>
+        </div>
+      )}
+      {r.manual ? (
+        <div className="ref-ok small">Referência manual: as pendências do modelo não se aplicam.</div>
+      ) : pend.length > 0 ? (
         <div className="ref-pending">
           <Icon name="alert" size={13} /> Faltam dados: {pend.join(', ')}. Nada é inventado: preencha na ficha quando souber.
         </div>

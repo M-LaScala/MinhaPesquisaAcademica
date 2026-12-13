@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { citeText, formatReference, type BiblioData } from './abnt'
+import { citeText, formatReference, manualReference, referenceMarkup, type BiblioData } from './abnt'
 
 const ref = (d: BiblioData, t: Parameters<typeof formatReference>[1]) => formatReference(d, t)
 const bold = (d: BiblioData, t: Parameters<typeof formatReference>[1]) =>
@@ -186,5 +186,22 @@ describe('citação autor-data', () => {
   it('entidade, sem autoria e sem data', () => {
     expect(citeText({ authors: [{ family: 'Brasil. Ministério da Ciência', given: '', org: true }], pub_date: { y: 2025 } })).toBe('BRASIL, 2025')
     expect(citeText({ title: 'Inteligência artificial hoje' })).toBe('INTELIGÊNCIA..., [s. d.]')
+  })
+})
+
+describe('referência manual', () => {
+  const calc = formatReference({ authors: [{ family: 'Costa', given: 'Ana' }], title: 'Livro', pub_date: { y: 2020 }, place: 'Recife', publisher: 'Ed.' }, 'livro')
+  it('negrito com ** e sem pendências', () => {
+    const m = manualReference('COSTA, Ana. **Livro**. Recife: Ed., 2020.', calc.text, calc)
+    expect(m.segments).toEqual([{ t: 'COSTA, Ana. ' }, { t: 'Livro', b: true }, { t: '. Recife: Ed., 2020.' }])
+    expect(m.manual).toBe(true)
+    expect(m.pending).toEqual([])
+    expect(m.stale).toBe(false)
+  })
+  it('avisa quando a calculada mudou depois', () => {
+    expect(manualReference('X', 'texto antigo', calc).stale).toBe(true)
+  })
+  it('markup da calculada volta ao mesmo texto', () => {
+    expect(manualReference(referenceMarkup(calc), calc.text, calc).segments).toEqual(calc.segments)
   })
 })

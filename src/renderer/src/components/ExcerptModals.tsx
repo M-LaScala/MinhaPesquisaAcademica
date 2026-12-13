@@ -70,6 +70,7 @@ export function NewExcerptModal(props: {
   fileId?: string
   anchor?: Anchor
   initialCategoryId?: string
+  initialOthers?: string[]
 }): ReactNode {
   const data = useStore((s) => s.data)!
   const createExcerpt = useStore((s) => s.createExcerpt)
@@ -77,7 +78,7 @@ export function NewExcerptModal(props: {
   const visible = data.categories.filter((c) => !c.hidden)
   const [primary, setPrimary] = useState(props.initialCategoryId ?? visible[0]?.id ?? data.categories[0]?.id ?? '')
   const areaPage = props.anchor ? Math.min(...props.anchor.rects.map((r) => r.p)) : null
-  const [others, setOthers] = useState<string[]>([])
+  const [others, setOthers] = useState<string[]>(props.initialOthers ?? [])
   const [page, setPage] = useState(areaPage ? String(areaPage) : '')
   const [printed, setPrinted] = useState('')
   const [text, setText] = useState('')

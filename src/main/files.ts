@@ -81,7 +81,9 @@ export function attachPdf(sourceId: string, path: string, originalName: string):
     page_count: null,
     has_text: null,
     last_page: null,
-    created_at: t
+    created_at: t,
+    indexed_pages: 0,
+    ocr_pages: 0
   }
 }
 

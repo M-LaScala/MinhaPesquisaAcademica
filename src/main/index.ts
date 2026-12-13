@@ -6,6 +6,7 @@ import { autoBackupIfDue, backupNow, dataInfo, ensureDirs, paths, restoreBackup 
 import { attachPdf, createSourceFromPdf, describePdf, pickPdf, readPdf } from './files'
 import { lookupDoi, saveExport } from './external'
 import { exportDraftDocx, exportDraftPdf } from './draftExport'
+import { ocrPage, stopOcr } from './ocr'
 import { API_METHODS, type ApiMethod } from '@shared/types'
 
 // Permite rodar com uma pasta de dados separada (testes automatizados).
@@ -52,6 +53,7 @@ const handlers: Record<ApiMethod, (...args: never[]) => unknown> = {
   createSourceFromPdf: (projectId: string, path: string, name: string) => createSourceFromPdf(projectId, path, name),
   readPdf: (fileId: string) => readPdf(fileId),
   lookupDoi: (doi: string) => lookupDoi(doi),
+  ocrPage: (fileId: string, page: number, png: Uint8Array) => ocrPage(fileId, page, png),
   saveExport: (file: Parameters<typeof saveExport>[1]) => saveExport(mainWindow, file),
   exportDraftDocx: (name: string, content: unknown) => exportDraftDocx(mainWindow, name, content),
   exportDraftPdf: (name: string, html: string) => exportDraftPdf(mainWindow, name, html)
@@ -79,6 +81,8 @@ app.whenReady().then(() => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
+
+app.on('will-quit', () => void stopOcr())
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

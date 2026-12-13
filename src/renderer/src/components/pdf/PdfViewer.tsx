@@ -1,8 +1,8 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 import 'pdfjs-dist/web/pdf_viewer.css'
-import { openPdf, pdfjs } from './pdfjs'
-import type { Anchor, AnchorRect, Excerpt, Highlight, SourceFile } from '@shared/types'
+import { indexDoc, openPdf, pageText, pdfjs, renderPagePng } from './pdfjs'
+import type { Anchor, AnchorRect, Excerpt, Highlight, OcrLine, PdfSearchHit, SourceFile } from '@shared/types'
 import { useStore } from '../../store'
 import { Icon } from '../common'
 import { ExcerptModal, NewExcerptModal } from '../ExcerptModals'
@@ -51,8 +51,17 @@ export function PdfViewer(props: Props): ReactNode {
   const [draft, setDraft] = useState<AnchorRect | null>(null)
   const [flash, setFlash] = useState<{ anchor: Anchor; key: number } | null>(null)
   const [openExcerpt, setOpenExcerpt] = useState<string | null>(null)
-  const [areaExcerpt, setAreaExcerpt] = useState<{ anchor: Anchor; categoryId: string } | null>(null)
+  const [areaExcerpt, setAreaExcerpt] = useState<{ anchor: Anchor; categoryId: string; others: string[] } | null>(null)
   const [pageInput, setPageInput] = useState('1')
+  const [ocr, setOcr] = useState<Map<number, OcrLine[]>>(() => new Map())
+  const [ocrRun, setOcrRun] = useState<{ done: number; total: number } | null>(null)
+  const ocrCancel = useRef(false)
+  const [findOpen, setFindOpen] = useState(false)
+  const [findQuery, setFindQuery] = useState('')
+  const [findTerm, setFindTerm] = useState('')
+  const [findHits, setFindHits] = useState<PdfSearchHit[] | null>(null)
+  const [findIdx, setFindIdx] = useState(0)
+  const findInput = useRef<HTMLInputElement>(null)
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const pagesRef = useRef<HTMLDivElement>(null)
@@ -78,6 +87,8 @@ export function PdfViewer(props: Props): ReactNode {
     setError(null)
     setPending(null)
     setPopover(null)
+    setOcr(new Map())
+    setFindHits(null)
     ;(async () => {
       const bytes = await window.api.readPdf(file.id)
       task = openPdf(bytes)
@@ -98,6 +109,13 @@ export function PdfViewer(props: Props): ReactNode {
       }
       if (file.page_count !== loaded.numPages || file.has_text !== anyText) {
         await window.api.setFileInfo(file.id, loaded.numPages, anyText)
+      }
+      const ocrPages = await window.api.getOcrPages(file.id)
+      if (cancelled) return
+      setOcr(new Map(ocrPages.map((p) => [p.page, p.lines])))
+      // Prepara a busca no texto integral (uma vez por arquivo).
+      if (file.indexed_pages < loaded.numPages && (await indexDoc(file.id, loaded, () => cancelled)) !== null) {
+        markFile(file.id, { indexed_pages: loaded.numPages, page_count: loaded.numPages })
       }
     })().catch((err) => !cancelled && setError(cleanError(err)))
     return () => {
@@ -185,11 +203,21 @@ export function PdfViewer(props: Props): ReactNode {
     return () => ro.disconnect()
   }, [scrollToPage])
 
-  // ---- Ir até um trecho (vindo da tabela)
+  // ---- Ir até um trecho (vindo da tabela) ou até uma página encontrada na busca
   useEffect(() => {
     if (!target || !doc || !baseSize || target.fileId !== file.id) return
-    const ex = data.excerpts.find((e) => e.id === target.excerptId)
     useStore.setState({ readerTarget: null })
+    if (target.page) {
+      const pg = Math.min(target.page, doc.numPages)
+      requestAnimationFrame(() => scrollToPage(pg, 0, 0))
+      if (target.term) {
+        setFindTerm(target.term)
+        setFindQuery(target.term)
+        setFindOpen(true)
+      }
+      return
+    }
+    const ex = data.excerpts.find((e) => e.id === target.excerptId)
     if (!ex) return
     const anchor = ex.anchor
     requestAnimationFrame(() => {
@@ -204,6 +232,95 @@ export function PdfViewer(props: Props): ReactNode {
       }
     })
   }, [target, doc, baseSize, data.excerpts, scrollToPage, showToast])
+
+  // ---- Busca dentro deste PDF
+  useEffect(() => {
+    const t = window.setTimeout(() => setFindTerm(findQuery.trim()), 300)
+    return () => window.clearTimeout(t)
+  }, [findQuery])
+
+  useEffect(() => {
+    if (!findTerm) {
+      setFindHits(null)
+      return
+    }
+    let alive = true
+    void window.api.searchPdfText(data.project.id, findTerm, file.id).then((hits) => {
+      if (!alive) return
+      setFindHits(hits)
+      const here = Math.max(0, hits.findIndex((h) => h.page >= posRef.current.page))
+      setFindIdx(here)
+      // Como a busca do navegador: vai até o primeiro resultado a partir da página atual.
+      if (hits[here] && hits[here].page !== posRef.current.page) scrollToPage(hits[here].page, 0, 0)
+    })
+    return () => {
+      alive = false
+    }
+  }, [findTerm, file.id, data.project.id, ocr])
+
+  const goHit = (dir: 1 | -1): void => {
+    if (!findHits?.length) return
+    const i = (findIdx + dir + findHits.length) % findHits.length
+    setFindIdx(i)
+    scrollToPage(findHits[i].page, 0, 0)
+  }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'f') return
+      const panel = scrollRef.current?.closest('.ws-panel')
+      if (!panel || panel.classList.contains('hidden')) return
+      const focused = document.querySelector('.ws-panel.focused')
+      if (focused && focused !== panel) return
+      e.preventDefault()
+      setFindOpen(true)
+      requestAnimationFrame(() => findInput.current?.select())
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // ---- OCR (páginas digitalizadas)
+  const markFile = (id: string, patch: Partial<SourceFile>): void =>
+    useStore.setState((s) => (s.data ? { data: { ...s.data, files: s.data.files.map((f) => (f.id === id ? { ...f, ...patch } : f)) } } : {}))
+
+  const runOcr = async (pages: number[] | 'all'): Promise<void> => {
+    if (!doc || ocrRun) return
+    ocrCancel.current = false
+    let list = pages
+    if (list === 'all') {
+      setOcrRun({ done: 0, total: doc.numPages })
+      list = []
+      for (let n = 1; n <= doc.numPages; n++) if (!ocr.has(n) && !(await pageText(doc, n))) list.push(n)
+    }
+    if (!list.length) {
+      setOcrRun(null)
+      showToast('Todas as páginas já têm texto.')
+      return
+    }
+    setOcrRun({ done: 0, total: list.length })
+    let done = 0
+    try {
+      for (const n of list) {
+        if (ocrCancel.current) break
+        const png = await renderPagePng(doc, n)
+        const res = await window.api.ocrPage(file.id, n, png)
+        setOcr((prev) => new Map(prev).set(n, res.lines))
+        done++
+        setOcrRun({ done, total: list.length })
+      }
+      showToast(
+        ocrCancel.current
+          ? `OCR interrompido: ${done} página(s) reconhecida(s).`
+          : `Texto reconhecido em ${done} página(s). Confira: o OCR pode errar letras.`
+      )
+    } catch (err) {
+      showToast(`Não foi possível reconhecer o texto: ${cleanError(err)}`)
+    } finally {
+      setOcrRun(null)
+      markFile(file.id, { ocr_pages: (file.ocr_pages ?? 0) + done })
+    }
+  }
 
   // ---- Página atual e salvamento de "onde parei"
   const onScroll = (): void => {
@@ -297,8 +414,10 @@ export function PdfViewer(props: Props): ReactNode {
     if (!text || merged.length === 0) return
     const last = range.getClientRects()[range.getClientRects().length - 1]
     const pos = relPos(last ? last.right : e.clientX, last ? last.bottom : e.clientY)
+    const anc = range.commonAncestorContainer
+    const fromOcr = !!(anc instanceof Element ? anc : anc.parentElement)?.closest('.ocr-layer')
     setPopover(null)
-    setPending({ anchor: { rects: merged, exact: text }, x: pos.x, y: pos.y + 8 })
+    setPending({ anchor: { rects: merged, exact: text, ...(fromOcr ? { ocr: true } : {}) }, x: pos.x, y: pos.y + 8 })
   }
 
   // ---- Marcar área (PDF digitalizado / figuras)
@@ -354,11 +473,11 @@ export function PdfViewer(props: Props): ReactNode {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const sendToCategory = async (categoryId: string): Promise<void> => {
-    if (!pending) return
+  const sendToCategory = async (categoryIds: string[]): Promise<void> => {
+    if (!pending || !categoryIds.length) return
     const anchor = pending.anchor
     if (anchor.area) {
-      setAreaExcerpt({ anchor, categoryId })
+      setAreaExcerpt({ anchor, categoryId: categoryIds[0], others: categoryIds.slice(1) })
       clearSelection()
       return
     }
@@ -366,7 +485,7 @@ export function PdfViewer(props: Props): ReactNode {
     clearSelection()
     const created = await useStore.getState().createExcerpt({
       source_id: file.source_id,
-      category_ids: [categoryId],
+      category_ids: categoryIds,
       page_start: start,
       page_end: end,
       printed_page: null,
@@ -464,6 +583,16 @@ export function PdfViewer(props: Props): ReactNode {
         >
           ▭ Marcar área
         </button>
+        <button
+          className={`btn small ${findOpen ? 'active' : ''}`}
+          onClick={() => {
+            setFindOpen((v) => !v)
+            requestAnimationFrame(() => findInput.current?.focus())
+          }}
+          title="Buscar palavras neste PDF (Ctrl/⌘+F)"
+        >
+          <Icon name="search" size={14} /> Buscar
+        </button>
         <span className="spacer" />
         {props.canShowTable !== false && (
           <button className={`btn small ${props.showTable ? 'active' : ''}`} onClick={props.onToggleTable}>
@@ -472,12 +601,72 @@ export function PdfViewer(props: Props): ReactNode {
         )}
       </div>
 
-      {file.has_text === false && (
-        <div className="reader-banner">
-          <Icon name="alert" size={14} /> Este PDF parece digitalizado (sem texto selecionável). Use <strong>Marcar área</strong>{' '}
-          e digite o trecho; ele fica identificado como inserção manual. O reconhecimento de texto (OCR) chega numa próxima
-          etapa.
+      {findOpen && (
+        <div className="find-bar" role="search">
+          <Icon name="search" size={14} />
+          <input
+            ref={findInput}
+            value={findQuery}
+            onChange={(e) => setFindQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') goHit(e.shiftKey ? -1 : 1)
+              if (e.key === 'Escape') setFindOpen(false)
+            }}
+            placeholder="Buscar neste PDF"
+            aria-label="Buscar neste PDF"
+          />
+          <span className="muted small find-count">
+            {!findTerm ? '' : findHits === null ? 'buscando…' : findHits.length === 0 ? 'nada encontrado' : `página ${findHits[findIdx]?.page} · ${findIdx + 1} de ${findHits.length}`}
+          </span>
+          <button className="icon-btn" onClick={() => goHit(-1)} disabled={!findHits?.length} aria-label="Resultado anterior">
+            <Icon name="up" size={14} />
+          </button>
+          <button className="icon-btn" onClick={() => goHit(1)} disabled={!findHits?.length} aria-label="Próximo resultado">
+            <Icon name="down" size={14} />
+          </button>
+          <button
+            className="icon-btn"
+            onClick={() => {
+              setFindOpen(false)
+              setFindQuery('')
+            }}
+            aria-label="Fechar busca"
+          >
+            <Icon name="close" size={13} />
+          </button>
         </div>
+      )}
+
+      {ocrRun ? (
+        <div className="reader-banner info">
+          <span className="spinner" /> Reconhecendo texto (OCR)… {ocrRun.done} de {ocrRun.total} página(s). Fica tudo no computador.
+          <button className="btn tiny" onClick={() => (ocrCancel.current = true)}>
+            Parar
+          </button>
+        </div>
+      ) : ocr.size > 0 ? (
+        <div className="reader-banner info">
+          <Icon name="alert" size={14} />
+          <span>
+            Texto reconhecido por OCR em {ocr.size} página(s): dá para selecionar e destacar, mas o OCR pode errar letras. Confira a
+            transcrição do trecho (ela pode ser corrigida, mantendo o texto original).
+          </span>
+          {file.has_text === false && ocr.size < numPages && (
+            <button className="btn tiny" onClick={() => void runOcr('all')}>
+              Reconhecer as outras páginas
+            </button>
+          )}
+        </div>
+      ) : (
+        file.has_text === false && (
+          <div className="reader-banner">
+            <Icon name="alert" size={14} /> Este PDF parece digitalizado (sem texto selecionável).
+            <button className="btn tiny primary" onClick={() => void runOcr('all')} disabled={!doc}>
+              Reconhecer texto (OCR)
+            </button>
+            <span>ou use <strong>Marcar área</strong> e digite o trecho (fica identificado como inserção manual).</span>
+          </div>
+        )
       )}
 
       <div
@@ -510,7 +699,11 @@ export function PdfViewer(props: Props): ReactNode {
                 opacity={opacity}
                 flash={flash?.anchor}
                 draft={draft?.p === n ? draft : null}
-                noText={noText.has(n) && file.has_text !== false}
+                noText={noText.has(n) && !ocr.has(n)}
+                ocr={ocr.get(n)}
+                findTerm={findOpen ? findTerm : ''}
+                ocrBusy={!!ocrRun}
+                onOcr={() => void runOcr([n])}
                 onSize={(s) =>
                   setSizes((prev) => (prev[n]?.w === s.w && prev[n]?.h === s.h ? prev : { ...prev, [n]: s }))
                 }
@@ -520,7 +713,7 @@ export function PdfViewer(props: Props): ReactNode {
           {pending && (
             <SelectionToolbar
               pending={pending}
-              onCategory={(id) => void sendToCategory(id)}
+              onCategory={(ids) => void sendToCategory(ids)}
               onPlain={(id) => void plainHighlight(id)}
               onClose={clearSelection}
             />
@@ -548,6 +741,7 @@ export function PdfViewer(props: Props): ReactNode {
           fileId={file.id}
           anchor={areaExcerpt.anchor}
           initialCategoryId={areaExcerpt.categoryId}
+          initialOthers={areaExcerpt.others}
           onClose={() => setAreaExcerpt(null)}
         />
       )}
@@ -569,6 +763,10 @@ interface PageProps {
   flash: Anchor | undefined
   draft: AnchorRect | null
   noText: boolean
+  ocr: OcrLine[] | undefined
+  findTerm: string
+  ocrBusy: boolean
+  onOcr: () => void
   onSize: (s: { w: number; h: number }) => void
   onNoText: () => void
 }
@@ -578,6 +776,7 @@ const PageView = memo(function PageView(props: PageProps): ReactNode {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const textRef = useRef<HTMLDivElement>(null)
   const [rendered, setRendered] = useState(false)
+  const [textReady, setTextReady] = useState(0)
   const data = useStore((s) => s.data)!
 
   useEffect(() => {
@@ -610,6 +809,7 @@ const PageView = memo(function PageView(props: PageProps): ReactNode {
       textRef.current.replaceChildren()
       textLayer = new pdfjs.TextLayer({ textContentSource: tc, container: textRef.current, viewport })
       await textLayer.render()
+      if (!cancelled) setTextReady((v) => v + 1)
     })().catch((err) => {
       if (!(err instanceof pdfjs.RenderingCancelledException)) console.warn('Falha ao desenhar página', n, err)
     })
@@ -623,11 +823,26 @@ const PageView = memo(function PageView(props: PageProps): ReactNode {
 
   const w = Math.floor(props.size.w * scale)
   const h = Math.floor(props.size.h * scale)
+  const pageRef = useRef<HTMLDivElement>(null)
+
+  // Realça as palavras buscadas na camada de texto (do PDF ou do OCR).
+  useEffect(() => {
+    const el = pageRef.current
+    if (!el) return
+    el.querySelectorAll('.find-hit').forEach((s) => s.classList.remove('find-hit'))
+    const words = normalizeFind(props.findTerm).split(/\s+/).filter((t) => t.length >= 2)
+    if (!words.length || !active) return
+    el.querySelectorAll<HTMLElement>('.textLayer span, .ocr-line').forEach((s) => {
+      const t = normalizeFind(s.textContent ?? '')
+      if (words.some((wd) => t.includes(wd))) s.classList.add('find-hit')
+    })
+  }, [props.findTerm, textReady, props.ocr, active, w])
   const pct = (v: number): string => `${v * 100}%`
   const box = (r: AnchorRect): React.CSSProperties => ({ left: pct(r.x), top: pct(r.y), width: pct(r.w), height: pct(r.h) })
 
   return (
     <div
+      ref={pageRef}
       className="pdf-page"
       data-page={n}
       style={
@@ -696,8 +911,61 @@ const PageView = memo(function PageView(props: PageProps): ReactNode {
         {props.draft && <div className="hl-draft" style={box(props.draft)} />}
       </div>
       <div className="textLayer" ref={textRef} />
-      {props.noText && <div className="page-notext">Página sem texto selecionável: use “Marcar área”.</div>}
+      {props.ocr && <OcrLayer lines={props.ocr} w={w} h={h} />}
+      {props.noText && (
+        <div className="page-notext">
+          Página sem texto selecionável.
+          <button className="link-btn" onClick={props.onOcr} disabled={props.ocrBusy}>
+            Reconhecer texto (OCR)
+          </button>
+          ou use “Marcar área”.
+        </div>
+      )}
+      {props.ocr && <div className="page-ocr-tag" title="O texto desta página foi reconhecido por OCR">OCR</div>}
       <div className="page-num">{n}</div>
+    </div>
+  )
+})
+
+function normalizeFind(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+}
+
+let measureCtx: CanvasRenderingContext2D | null = null
+
+/** Camada de texto invisível criada a partir do OCR: permite selecionar, destacar e buscar em página digitalizada. */
+const OcrLayer = memo(function OcrLayer(props: { lines: OcrLine[]; w: number; h: number }): ReactNode {
+  measureCtx ??= document.createElement('canvas').getContext('2d')
+  return (
+    <div className="ocr-layer">
+      {props.lines.map((l, i) => {
+        const x0 = Math.min(...l.words.map((wd) => wd.x))
+        const y0 = Math.min(...l.words.map((wd) => wd.y))
+        const x1 = Math.max(...l.words.map((wd) => wd.x + wd.w))
+        const y1 = Math.max(...l.words.map((wd) => wd.y + wd.h))
+        const text = l.words.map((wd) => wd.t).join(' ')
+        const fontPx = Math.max(4, (y1 - y0) * props.h * 0.92)
+        measureCtx!.font = `${fontPx}px sans-serif`
+        const natural = measureCtx!.measureText(text).width || 1
+        const sx = ((x1 - x0) * props.w) / natural
+        return (
+          <span
+            key={i}
+            className="ocr-line"
+            style={{
+              left: `${x0 * 100}%`,
+              top: `${y0 * 100}%`,
+              fontSize: `${fontPx}px`,
+              transform: `scaleX(${sx})`
+            }}
+          >
+            {text + ' '}
+          </span>
+        )
+      })}
     </div>
   )
 })
@@ -706,12 +974,14 @@ const PageView = memo(function PageView(props: PageProps): ReactNode {
 
 function SelectionToolbar(props: {
   pending: PendingSel
-  onCategory: (id: string) => void
+  onCategory: (ids: string[]) => void
   onPlain: (colorId: string) => void
   onClose: () => void
 }): ReactNode {
   const data = useStore((s) => s.data)!
   const [plain, setPlain] = useState(false)
+  // Várias categorias: o mesmo trecho (um registro só) aparece em todas, com comentário compartilhado.
+  const [multi, setMulti] = useState<string[] | null>(null)
   const colorOf = (id: string | null): string | undefined => data.colors.find((c) => c.id === id)?.hex
   const ref = useRef<HTMLDivElement>(null)
   const [left, setLeft] = useState(props.pending.x)
@@ -721,7 +991,7 @@ function SelectionToolbar(props: {
     if (!el || !parent) return
     const max = parent.clientWidth - el.offsetWidth - 8
     setLeft(Math.max(8, Math.min(props.pending.x - el.offsetWidth / 2, max)))
-  }, [props.pending.x, plain])
+  }, [props.pending.x, plain, multi !== null])
   return (
     <div
       ref={ref}
@@ -742,16 +1012,50 @@ function SelectionToolbar(props: {
           <div className="sel-cats">
             {data.categories
               .filter((c) => !c.hidden)
-              .map((c) => (
-                <button key={c.id} className="sel-cat" onClick={() => props.onCategory(c.id)} title={c.name}>
-                  <span className="swatch big" style={{ background: colorOf(c.color_id) }} />
-                  <span className="sel-cat-name">{c.name}</span>
-                </button>
-              ))}
+              .map((c) => {
+                const on = multi?.includes(c.id) ?? false
+                const order = multi ? multi.indexOf(c.id) : -1
+                return (
+                  <button
+                    key={c.id}
+                    className={`sel-cat ${on ? 'on' : ''}`}
+                    aria-pressed={multi ? on : undefined}
+                    onClick={() =>
+                      multi ? setMulti(on ? multi.filter((x) => x !== c.id) : [...multi, c.id]) : props.onCategory([c.id])
+                    }
+                    title={c.name}
+                  >
+                    <span className="swatch big" style={{ background: colorOf(c.color_id) }}>
+                      {on && <span className="sel-check">{order === 0 ? '★' : '✓'}</span>}
+                    </span>
+                    <span className="sel-cat-name">{c.name}</span>
+                  </button>
+                )
+              })}
           </div>
-          <button className="link-btn small" onClick={() => setPlain(true)}>
-            Só destacar (sem enviar para a tabela)…
-          </button>
+          {multi ? (
+            <div className="sel-multi-foot">
+              <span className="muted small">
+                {multi.length === 0 ? 'Escolha as categorias (a primeira é a principal ★).' : `${multi.length} categoria(s); ★ = principal`}
+              </span>
+              <span className="spacer" />
+              <button className="btn tiny" onClick={() => setMulti(null)}>
+                Cancelar
+              </button>
+              <button className="btn tiny primary" disabled={!multi.length} onClick={() => props.onCategory(multi)}>
+                Enviar
+              </button>
+            </div>
+          ) : (
+            <div className="sel-links">
+              <button className="link-btn small" onClick={() => setMulti([])}>
+                Várias categorias…
+              </button>
+              <button className="link-btn small" onClick={() => setPlain(true)}>
+                Só destacar (sem enviar para a tabela)…
+              </button>
+            </div>
+          )}
         </>
       ) : (
         <>

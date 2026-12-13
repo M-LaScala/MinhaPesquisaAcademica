@@ -152,6 +152,42 @@ export interface Source {
   values: Record<string, FieldValue>
   /** Origem dos valores importados (ausente = digitado pela usuária). */
   origins: Record<string, ValueOrigin>
+  /** Referência escrita à mão (substitui a calculada). */
+  ref_manual: string | null
+  /** Referência calculada no momento em que a manual foi escrita (para avisar se os dados mudaram depois). */
+  ref_manual_base: string | null
+}
+
+/** Palavra reconhecida por OCR, em coordenadas relativas à página (0 a 1). */
+export interface OcrWord {
+  t: string
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export interface OcrLine {
+  words: OcrWord[]
+}
+
+export interface OcrPage {
+  page: number
+  lines: OcrLine[]
+}
+
+export interface PageTextInput {
+  page: number
+  text: string
+}
+
+export interface PdfSearchHit {
+  file_id: string
+  source_id: string
+  page: number
+  /** Trecho do texto com o termo entre ⟦ e ⟧. */
+  snippet: string
+  origin: 'pdf' | 'ocr'
 }
 
 /** Retângulo de um destaque, em coordenadas relativas à página (0 a 1). */
@@ -169,6 +205,8 @@ export interface Anchor {
   exact: string
   /** Seleção feita desenhando uma área (PDF sem texto selecionável). */
   area?: boolean
+  /** Texto selecionado sobre o reconhecimento por OCR (pode ter erros de leitura). */
+  ocr?: boolean
 }
 
 export interface SourceFile {
@@ -181,6 +219,10 @@ export interface SourceFile {
   has_text: boolean | null
   last_page: number | null
   created_at: string
+  /** Páginas com texto guardado para a busca (extraído do PDF ou por OCR). */
+  indexed_pages: number
+  /** Páginas reconhecidas por OCR. */
+  ocr_pages: number
 }
 
 export interface Highlight {
@@ -425,6 +467,15 @@ export interface ApiSpec {
   exportDraftDocx(name: string, content: unknown): Promise<BackupResult>
   exportDraftPdf(name: string, html: string): Promise<BackupResult>
 
+  setManualReference(sourceId: string, text: string | null, base: string | null): void
+  /** Guarda o texto extraído das páginas de um PDF (para a busca no texto integral). */
+  savePageTexts(fileId: string, pages: PageTextInput[]): void
+  getOcrPages(fileId: string): OcrPage[]
+  /** Busca no texto integral dos PDFs do projeto (ou de um só arquivo). */
+  searchPdfText(projectId: string, query: string, fileId?: string): PdfSearchHit[]
+  /** Reconhece o texto de uma página (imagem PNG) e guarda o resultado. */
+  ocrPage(fileId: string, page: number, png: Uint8Array): Promise<OcrPage>
+
   lookupDoi(doi: string): Promise<DoiLookup>
   saveExport(file: ExportFile): Promise<BackupResult>
 
@@ -493,6 +544,11 @@ export const API_METHODS: ApiMethod[] = [
   'restoreDraftVersion',
   'exportDraftDocx',
   'exportDraftPdf',
+  'setManualReference',
+  'savePageTexts',
+  'getOcrPages',
+  'searchPdfText',
+  'ocrPage',
   'lookupDoi',
   'saveExport',
   'dataInfo',

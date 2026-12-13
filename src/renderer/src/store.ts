@@ -40,7 +40,11 @@ interface ConfirmRequest {
 
 export interface ReaderTarget {
   fileId: string
-  excerptId: string
+  /** Trecho a mostrar (com a marcação piscando). */
+  excerptId?: string
+  /** Página a abrir e termo a realçar (vindo da busca no texto dos PDFs). */
+  page?: number
+  term?: string
   nonce: number
 }
 
@@ -90,7 +94,7 @@ interface State {
   confirm(req: ConfirmRequest): Promise<boolean>
   choose(req: Omit<DialogRequest, 'resolve'>): Promise<string | null>
   closeDialog(value: string | null): void
-  openInReader(fileId: string, excerptId?: string): void
+  openInReader(fileId: string, excerptId?: string, at?: { page: number; term?: string }): void
   showToast(msg: string): void
 
   setSourceValue(sourceId: string, fieldId: string, value: FieldValue): void
@@ -251,7 +255,7 @@ export const useStore = create<State>((set, get) => ({
     d?.resolve(value)
   },
 
-  openInReader(fileId, excerptId) {
+  openInReader(fileId, excerptId, at) {
     set({ page: null })
     const w = get().workspace
     const vis = visiblePanels(w)
@@ -262,7 +266,7 @@ export const useStore = create<State>((set, get) => ({
       vis.find((p) => p.area === 'reader') ??
       panelFor(w, 'reader')
     get().setWorkspace({ ...updatePanel(w, panel.id, { area: 'reader', fileId }), focused: panel.id })
-    set({ readerTarget: excerptId ? { fileId, excerptId, nonce: Date.now() } : null })
+    set({ readerTarget: excerptId || at ? { fileId, excerptId, page: at?.page, term: at?.term, nonce: Date.now() } : null })
   },
 
   showToast(msg) {

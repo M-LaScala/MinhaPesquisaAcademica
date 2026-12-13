@@ -12,7 +12,9 @@ npm install          # uma vez
 npm run dev          # abre o app em modo desenvolvimento (recarrega ao salvar)
 npm run build        # compila para a pasta out/
 npm start            # abre a versão compilada
+npm test             # testes do formatador ABNT, citação e Crossref
 npm run verificar    # compila, percorre os fluxos principais com dados temporários e salva screenshots em out/screenshots
+npm run desempenho   # teste de capacidade: 100 PDFs de 15 páginas e 1.500 trechos (resultado em out/desempenho.json)
 npm run dist:mac     # gera o .dmg (precisa ser executado num Mac)
 ```
 
@@ -31,3 +33,4 @@ Pasta de dados do app (`~/Library/Application Support/Minha Pesquisa/dados` no M
 - [x] Etapa 2 — leitor de PDF (pdf.js), destaques por categoria que viram linhas na tabela, destaque comum, marcar área em PDF digitalizado, tabela ao lado, voltar do trecho para o PDF, retomar leitura
 - [x] Etapa 3 — referência ABNT calculada (9 tipos, com pendências e testes), busca por DOI (Crossref), busca e filtros na tabela, trechos por tema, exportação Excel/CSV
 - [x] Etapa 4 — rascunhos (editor com formatação, tabelas, versões), trechos inseridos com origem, exportação Word/PDF, até 3 painéis com 5 layouts
+- [x] Etapa 5 — OCR de páginas digitalizadas (sem internet), trecho em várias categorias direto da barra de seleção, busca dentro do PDF e no texto integral de todos os PDFs, referência manual alternativa, teste de capacidade com 100 PDFs

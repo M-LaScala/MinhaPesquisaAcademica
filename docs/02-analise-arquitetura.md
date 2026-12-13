@@ -119,6 +119,7 @@ Princípios:
 3. Mapeamento inicial categoria → cor (13 categorias, 20 cores).
 4. Onde ficam os backups automáticos (sugestão: pasta no iCloud Drive) e com que frequência.
 5. Vale pagar a conta Apple Developer para evitar o aviso de "app não verificado"? (Não é necessário.)
+6. Nome definitivo do app. Por enquanto usar **MinhaPesquisaAcademica**, definido num lugar só (ex.: `productName`/`appId` do `electron-builder` e título da janela) para ser fácil de trocar. Hoje o código ainda usa "Minha Pesquisa" (`package.json`, `src/main/index.ts`, `src/renderer/index.html`). Atenção: mudar `name`/`productName` muda a pasta de dados do Electron (`userData`), então trocar só junto com uma migração da pasta ou antes de haver dados reais.
 
 ## 8. Decisões tomadas na implementação (Etapas 0 e 1)
 
@@ -160,3 +161,25 @@ Princípios:
 - **Inserir trecho**: painel lateral com busca e filtro por categoria; ela escolhe inserir a **citação literal** (entre aspas, com página), a **síntese** ou o **comentário**. Cada inserção é um elemento próprio com a identificação de origem autor-data (`COSTA, 2026, p. 4`), visualmente distinto (literal com fundo verde-claro, síntese sublinhada, comentário cinza em itálico). O texto fica **congelado como inserido**; se o registro de origem mudar, aparece ⚠ e ela escolhe "Atualizar para o texto atual" ou "Manter como está". Se o trecho for excluído, o texto inserido continua e o aviso diz isso. Sem autoria/data, a citação mostra `[S. a.]`/`[s. d.]` em vez de inventar.
 - **Exportação**: Word (.docx, pacote `docx`, Times 12, margens ABNT 3/2 cm, tabelas, listas, negrito/itálico/cores/realce; abre no Google Docs) e PDF (impressão A4 do HTML do rascunho, sem scripts). O comentário inserido sai marcado como "[Comentário sobre …]" para não ser confundido com citação.
 - **Painéis**: até 3 áreas com 5 layouts (1; 2 lado a lado; 3 colunas; 1 grande + 2 empilhadas; 2 em cima + 1 embaixo). Cada área escolhe o que mostrar (Leitura, Revisão, Temas, Rascunhos, Biblioteca), tem estado próprio (PDF e rascunho abertos), maximizar/restaurar e divisórias arrastáveis. Os painéis com PDF ou rascunho aberto ficam montados mesmo escondidos, então trocar de layout ou maximizar não perde posição de leitura nem texto. O botão "PDF" da tabela usa um painel de leitura já visível, sem tirar a tabela da tela. O layout fica salvo no computador (não no banco). Projetos e Configurações abrem em tela cheia, por cima dos painéis.
+
+## 12. Decisões tomadas na Etapa 5
+
+- **OCR** com tesseract.js 7 rodando no processo principal (sem internet). Os modelos de português e inglês (`best_int`, ~4 MB) vêm com o app e são copiados para `ocr-idiomas/` na pasta de dados no primeiro uso. O leitor desenha a página em alta resolução, o OCR devolve palavras com posição e o app cria uma camada de texto invisível por cima da imagem: dá para selecionar, destacar e buscar como num PDF com texto. O resultado fica guardado (`page_texts`, migração v5), então cada página é reconhecida uma vez só. Trechos criados sobre o OCR ficam marcados "OCR" na tabela; a correção de transcrição (que preserva o original) serve para os erros de leitura. Página digitalizada ganha o botão "Reconhecer texto (OCR)"; PDF todo digitalizado ganha "Reconhecer texto" para todas as páginas, com progresso e "Parar". "Marcar área" continua como alternativa.
+- **Várias categorias**: na barra da seleção, "Várias categorias…" permite marcar mais de uma antes de enviar (★ = principal). Continua sendo **um** registro: uma linha na tabela com os conjuntos de cada categoria preenchidos e o comentário compartilhado; no PDF a cor principal destaca e as outras aparecem num filete. Ainda é a recomendação a confirmar com a pessoa usuária (§7, item 2).
+- **Busca no texto integral**: o texto de cada página é guardado ao abrir o PDF (ou em "Buscar nos PDFs → Preparar todos agora") num índice FTS5 do SQLite que ignora acentos. "Buscar nos PDFs" (barra superior) fica separado da busca da tabela, agrupa por arquivo, mostra a página e o trecho com o termo, e abre o leitor na página com o termo realçado. Dentro do leitor, "Buscar" (Ctrl/⌘+F) procura só no PDF aberto, com anterior/próximo.
+- **Referência manual alternativa**: "Escrever à mão" na ficha da fonte (com `**negrito**`). Ela é usada na tabela e nas exportações, marcada "manual". O app guarda qual era a referência calculada no momento: se os dados da fonte mudarem, aparece um aviso com a nova calculada e as opções manter, editar ou usar a calculada. Nunca troca sozinho.
+- **Capacidade** (`npm run desempenho`, Windows, 100 PDFs × 15 páginas, 1.500 trechos, 300 em duas categorias):
+
+  | Ação | Tempo |
+  |---|---|
+  | Ler todos os dados do projeto | ~80 ms |
+  | Abrir o app e desenhar a tabela | ~0,3 s |
+  | Busca nos registros | ~0,3 s |
+  | Trocar para Trechos por tema | ~0,3 s |
+  | Abrir um PDF no leitor | ~0,5 s |
+  | Preparar a busca nos 100 PDFs (1.500 páginas, uma vez só) | ~20 s |
+  | Busca no texto integral | ~0,4 s |
+  | Memória total do app | ~570 MB |
+
+  Para chegar nisso, a tabela passou a desenhar só os blocos perto da área visível quando há mais de 25 fontes (antes: 2,5 s, 224 mil elementos na tela e 2,1 GB de memória com a tabela ao lado do PDF). Banco com esse volume: ~18 MB. OCR: ~1 s por página no Windows de teste.
+

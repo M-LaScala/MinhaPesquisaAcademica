@@ -1,6 +1,7 @@
-// Gera um PDF fictício de 4 páginas para os testes: 3 com texto e 1 só com imagem (simula digitalização).
+// Gera um PDF fictício de 5 páginas para os testes: 3 com texto, 1 só com desenho e 1 com a imagem de um texto
+// (simula página digitalizada, para o OCR).
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 
 export async function gerarPdfTeste(destino) {
   const pdf = await PDFDocument.create()
@@ -40,6 +41,11 @@ export async function gerarPdfTeste(destino) {
   for (let i = 0; i < 8; i++) {
     scan.drawRectangle({ x: 72, y: 740 - i * 22, width: 420 - (i % 3) * 60, height: 9, color: rgb(0.25, 0.25, 0.25) })
   }
+  // Página digitalizada com texto (imagem): o OCR deve reconhecer as frases.
+  const img = await pdf.embedPng(readFileSync(new URL('./fixtures/pagina-digitalizada.png', import.meta.url)))
+  const scan2 = pdf.addPage([595, 842])
+  const h = (595 * img.height) / img.width
+  scan2.drawImage(img, { x: 0, y: 842 - h, width: 595, height: h })
   writeFileSync(destino, await pdf.save())
   return destino
 }
